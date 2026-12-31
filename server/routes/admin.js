@@ -8,9 +8,12 @@ import {
 } from '../bootstrap.js';
 import {
   computeCycleOverview,
+  computeDepositRedistribution,
   computeMoveOutSettlement,
   computeRolloverCandidates,
   computeTenantStatement,
+  formatCompactRm,
+  formatRm,
 } from '../domain.js';
 import {
   COLLECTIONS,
@@ -1397,6 +1400,133 @@ router.post('/cycles/move-in-package', async (req, res, next) => {
   }
 });
 
+/**
+ * Writes payer MOVE_IN deposit credit and optional equal redistribution payouts across existing
+ * deposit holders. Caller MUST have already read `payerSnap` and every `recipientSnap` in `tx`.
+ */
+function applyDepositCreditAndRedistributionInTx({
+  tx,
+  payerId,
+  payerName,
+  payerCurrentDepositSen,
+  creditDepositSen,
+  recipientSnaps,
+  cycleId = null,
+  submissionId = null,
+  applyBillCreditToRecipients = false,
+  note = '',
+  now,
+}) {
+  const validRecipientIds = recipientSnaps.map((s) => s.id);
+  const splitCount = validRecipientIds.length > 0 ? validRecipientIds.length : null;
+  const payerRef = db.collection(COLLECTIONS.TENANTS).doc(payerId);
+
+  const payerDepTxRef = db.collection(COLLECTIONS.DEPOSIT_TRANSACTIONS).doc();
+  const payerRecord = stripUndefined({
+    id: payerDepTxRef.id,
+    tenantId: payerId,
+    type: 'MOVE_IN',
+    amountSen: creditDepositSen,
+    label: splitCount
+      ? `Move-in deposit (split among ${splitCount} existing holders)`
+      : submissionId
+        ? 'Move-in deposit credited on payment confirmation'
+        : 'Move-in deposit credited',
+    cycleId: cycleId || null,
+    submissionId: submissionId || null,
+    note: note || '',
+    splitCount,
+    createdBy: PUBLIC_ADMIN_ACTOR,
+    createdAt: now,
+  });
+
+  tx.set(payerDepTxRef, payerRecord);
+  tx.update(payerRef, {
+    depositBalanceSen: Math.round(payerCurrentDepositSen) + creditDepositSen,
+    updatedAt: now,
+  });
+
+  const shares = splitCount
+    ? computeDepositRedistribution(creditDepositSen, validRecipientIds)
+    : {};
+  const createdTransactions = [payerRecord];
+
+  for (const recipientSnap of recipientSnaps) {
+    const shareSen = Math.round(Number(shares[recipientSnap.id] ?? 0));
+    if (shareSen <= 0) continue;
+
+    const currentBal = Math.round(Number(recipientSnap.data()?.depositBalanceSen ?? 0));
+    const depTxRef = db.collection(COLLECTIONS.DEPOSIT_TRANSACTIONS).doc();
+    const recRecord = stripUndefined({
+      id: depTxRef.id,
+      tenantId: recipientSnap.id,
+      type: 'REFUND',
+      amountSen: -shareSen,
+      payoutCreditSen: shareSen,
+      sourceTenantId: payerId,
+      sourceTenantName: payerName,
+      sourceDepositTotalSen: creditDepositSen,
+      splitCount,
+      label: `Deposit share from ${payerName} (${formatCompactRm(creditDepositSen)} ÷ ${splitCount})`,
+      note: note || `Gets +${formatRm(shareSen)} from ${payerName}'s move-in deposit`,
+      cycleId: cycleId || null,
+      submissionId: submissionId || null,
+      createdBy: PUBLIC_ADMIN_ACTOR,
+      createdAt: now,
+    });
+
+    tx.set(depTxRef, recRecord);
+    tx.update(recipientSnap.ref, {
+      depositBalanceSen: currentBal - shareSen,
+      updatedAt: now,
+    });
+    createdTransactions.push(recRecord);
+
+    if (applyBillCreditToRecipients && cycleId) {
+      const creditBillRef = db.collection(COLLECTIONS.BILL_ITEMS).doc();
+      tx.set(
+        creditBillRef,
+        stripUndefined({
+          id: creditBillRef.id,
+          cycleId,
+          type: 'misc',
+          splitMode: 'individual',
+          label: `Deposit share credit (${payerName})`,
+          totalAmountSen: -shareSen,
+          participantIds: [],
+          tenantId: recipientSnap.id,
+          paidByTenantId: null,
+          templateId: null,
+          sourceCycleId: null,
+          sourceSubmissionId: submissionId || null,
+          isCarryOver: false,
+          creditsDeposit: false,
+          billProofFileId: null,
+          billProofName: null,
+          billProofMimeType: null,
+          notes: `Gets +${formatRm(shareSen)} (${formatCompactRm(creditDepositSen)} ÷ ${splitCount}) from ${payerName}'s deposit`,
+          sortOrder: 900,
+          createdAt: now,
+          updatedAt: now,
+        }),
+      );
+    }
+  }
+
+  return createdTransactions;
+}
+
+async function commitBatchedDeletes(refs) {
+  const CHUNK_SIZE = 400;
+  for (let i = 0; i < refs.length; i += CHUNK_SIZE) {
+    const batch = db.batch();
+    for (const ref of refs.slice(i, i + CHUNK_SIZE)) {
+      batch.delete(ref);
+    }
+    await batch.commit();
+  }
+}
+
 router.patch('/cycles/:cycleId', async (req, res, next) => {
   try {
     const cycleId = req.params.cycleId;
@@ -1441,6 +1571,95 @@ router.patch('/cycles/:cycleId', async (req, res, next) => {
 
     await ref.set(updated, { merge: true });
     return res.json(updated);
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.delete('/cycles/:cycleId', async (req, res, next) => {
+  try {
+    const cycleId = String(req.params.cycleId || '').trim();
+    if (!/^\d{4}-\d{2}$/.test(cycleId)) {
+      throw new HttpError(400, 'Valid cycleId (YYYY-MM) is required.');
+    }
+
+    const cycleRef = db.collection(COLLECTIONS.CYCLES).doc(cycleId);
+    const cycleSnap = await cycleRef.get();
+    if (!cycleSnap.exists) {
+      throw new HttpError(404, `Billing cycle ${cycleId} not found.`);
+    }
+
+    const removeCarryOvers =
+      req.query.removeCarryOvers === 'true' || req.body?.removeCarryOvers === true;
+
+    const [
+      billsSnap,
+      ledgerSnap,
+      subsSnap,
+      privSubsSnap,
+      referencingCyclesSnap,
+      carryOverBillsSnap,
+    ] = await Promise.all([
+      db.collection(COLLECTIONS.BILL_ITEMS).where('cycleId', '==', cycleId).get(),
+      db.collection(COLLECTIONS.LEDGER_TRANSACTIONS).where('cycleId', '==', cycleId).get(),
+      db.collection(COLLECTIONS.PAYMENT_SUBMISSIONS).where('cycleId', '==', cycleId).get(),
+      db.collection(COLLECTIONS.PAYMENT_SUBMISSION_PRIVATE).where('cycleId', '==', cycleId).get(),
+      db.collection(COLLECTIONS.CYCLES).where('rolloverAppliedFromCycleId', '==', cycleId).get(),
+      removeCarryOvers
+        ? db.collection(COLLECTIONS.BILL_ITEMS).where('sourceCycleId', '==', cycleId).get()
+        : Promise.resolve({ docs: [] }),
+    ]);
+
+    const fileIdsToDelete = new Set();
+    for (const d of billsSnap.docs) {
+      const fId = d.data()?.billProofFileId;
+      if (typeof fId === 'string' && fId.trim()) fileIdsToDelete.add(fId.trim());
+    }
+    for (const d of privSubsSnap.docs) {
+      const fId = d.data()?.receiptFileId;
+      if (typeof fId === 'string' && fId.trim()) fileIdsToDelete.add(fId.trim());
+    }
+
+    const refsToDelete = [
+      cycleRef,
+      ...billsSnap.docs.map((d) => d.ref),
+      ...ledgerSnap.docs.map((d) => d.ref),
+      ...subsSnap.docs.map((d) => d.ref),
+      ...privSubsSnap.docs.map((d) => d.ref),
+    ];
+
+    const seenPaths = new Set(refsToDelete.map((r) => r.path));
+    if (removeCarryOvers) {
+      for (const d of carryOverBillsSnap.docs) {
+        if (d.data()?.isCarryOver === true && !seenPaths.has(d.ref.path)) {
+          seenPaths.add(d.ref.path);
+          refsToDelete.push(d.ref);
+        }
+      }
+    }
+
+    await commitBatchedDeletes(refsToDelete);
+
+    if (referencingCyclesSnap.docs.length > 0) {
+      const now = new Date().toISOString();
+      const batch = db.batch();
+      for (const docSnap of referencingCyclesSnap.docs) {
+        if (docSnap.id !== cycleId) {
+          batch.update(docSnap.ref, { rolloverAppliedFromCycleId: null, updatedAt: now });
+        }
+      }
+      await batch.commit();
+    }
+
+    for (const fId of fileIdsToDelete) {
+      await deleteBinaryFileIfExists(fId);
+    }
+
+    return res.json({
+      ok: true,
+      deletedCycleId: cycleId,
+      deletedCount: refsToDelete.length,
+    });
   } catch (err) {
     return next(err);
   }
@@ -1745,6 +1964,8 @@ router.post('/submissions/:id/confirm', async (req, res, next) => {
         ? parseIntSen(body.creditDepositSen, 'creditDepositSen', { allowNegative: false })
         : 0;
 
+    const rawRecipientIds = sanitizeStringArray(body.redistributeDepositToTenantIds, 30, 64);
+    const applyBillCreditToRecipients = Boolean(body.applyBillCreditToRecipients);
     const note = typeof body.note === 'string' ? body.note.trim().slice(0, 500) : '';
 
     const updatedSubmission = await db.runTransaction(async (tx) => {
@@ -1763,11 +1984,22 @@ router.post('/submissions/:id/confirm', async (req, res, next) => {
         );
       }
 
+      // ALL transaction reads MUST execute before any writes
       const tenantRef = db.collection(COLLECTIONS.TENANTS).doc(sub.tenantId);
-      const [tenantSnap, privSnap] = await Promise.all([tx.get(tenantRef), tx.get(privRef)]);
+      const recipientIds =
+        creditDepositSen > 0 ? rawRecipientIds.filter((id) => id !== sub.tenantId) : [];
+      const recipientRefs = recipientIds.map((id) => db.collection(COLLECTIONS.TENANTS).doc(id));
+
+      const [tenantSnap, privSnap, ...recipientSnapsRaw] = await Promise.all([
+        tx.get(tenantRef),
+        tx.get(privRef),
+        ...recipientRefs.map((ref) => tx.get(ref)),
+      ]);
       if (!tenantSnap.exists) {
         throw new HttpError(404, 'Associated tenant record not found.');
       }
+
+      const recipientSnaps = recipientSnapsRaw.filter((s) => s.exists);
 
       const now = new Date().toISOString();
       const ledgerRef = db.collection(COLLECTIONS.LEDGER_TRANSACTIONS).doc();
@@ -1800,23 +2032,19 @@ router.post('/submissions/:id/confirm', async (req, res, next) => {
       }
 
       if (creditDepositSen > 0) {
-        const currentDeposit = Number(tenantSnap.data()?.depositBalanceSen ?? 0);
-        const depTxRef = db.collection(COLLECTIONS.DEPOSIT_TRANSACTIONS).doc();
-        tx.set(depTxRef, {
-          id: depTxRef.id,
-          tenantId: sub.tenantId,
-          type: 'MOVE_IN',
-          amountSen: creditDepositSen,
-          label: 'Move-in deposit credited on payment confirmation',
+        const payerData = tenantSnap.data() || {};
+        applyDepositCreditAndRedistributionInTx({
+          tx,
+          payerId: sub.tenantId,
+          payerName: String(payerData.name || sub.tenantName || 'New tenant'),
+          payerCurrentDepositSen: Number(payerData.depositBalanceSen ?? 0),
+          creditDepositSen,
+          recipientSnaps,
           cycleId: sub.cycleId,
           submissionId: subRef.id,
-          note: note || '',
-          createdBy: PUBLIC_ADMIN_ACTOR,
-          createdAt: now,
-        });
-        tx.update(tenantRef, {
-          depositBalanceSen: Math.round(currentDeposit) + creditDepositSen,
-          updatedAt: now,
+          applyBillCreditToRecipients,
+          note,
+          now,
         });
       }
 
@@ -1890,11 +2118,15 @@ router.post('/submissions/:id/reverse', async (req, res, next) => {
       const depositsQuery = db
         .collection(COLLECTIONS.DEPOSIT_TRANSACTIONS)
         .where('submissionId', '==', submissionId);
+      const linkedBillsQuery = db
+        .collection(COLLECTIONS.BILL_ITEMS)
+        .where('sourceSubmissionId', '==', submissionId);
 
-      const [subSnap, privSnap, depositsSnap] = await Promise.all([
+      const [subSnap, privSnap, depositsSnap, linkedBillsSnap] = await Promise.all([
         tx.get(subRef),
         tx.get(privRef),
         tx.get(depositsQuery),
+        tx.get(linkedBillsQuery),
       ]);
       if (!subSnap.exists) {
         throw new HttpError(404, 'Payment submission not found.');
@@ -1913,18 +2145,27 @@ router.post('/submissions/:id/reverse', async (req, res, next) => {
         throw new HttpError(409, 'Confirmed amount is zero; nothing to reverse.');
       }
 
-      // Net deposit credited by this submission (MOVE_IN credit + any prior compensating adjustments)
-      let netCreditedDepositSen = 0;
+      // Group net deposit deltas BY tenantId (covers both payer MOVE_IN and recipient REFUND splits)
+      const netDeltaByTenantId = new Map();
       for (const d of depositsSnap.docs) {
-        netCreditedDepositSen += Math.round(Number(d.data()?.amountSen ?? 0));
+        const data = d.data() || {};
+        const tId = String(data.tenantId || '');
+        if (!tId) continue;
+        const delta = Math.round(Number(data.amountSen ?? 0));
+        netDeltaByTenantId.set(tId, (netDeltaByTenantId.get(tId) || 0) + delta);
       }
 
-      let tenantRef = null;
-      let tenantSnap = null;
-      if (netCreditedDepositSen > 0) {
-        tenantRef = db.collection(COLLECTIONS.TENANTS).doc(sub.tenantId);
-        tenantSnap = await tx.get(tenantRef);
-      }
+      const affectedTenantIds = [...netDeltaByTenantId.entries()]
+        .filter(([, net]) => net !== 0)
+        .map(([tId]) => tId);
+
+      // Read all affected tenant docs BEFORE any writes
+      const affectedTenantSnaps =
+        affectedTenantIds.length > 0
+          ? await Promise.all(
+              affectedTenantIds.map((id) => tx.get(db.collection(COLLECTIONS.TENANTS).doc(id))),
+            )
+          : [];
 
       const now = new Date().toISOString();
       const revTxRef = db.collection(COLLECTIONS.LEDGER_TRANSACTIONS).doc();
@@ -1942,25 +2183,37 @@ router.post('/submissions/:id/reverse', async (req, res, next) => {
         createdAt: now,
       });
 
-      if (netCreditedDepositSen > 0 && tenantRef && tenantSnap?.exists) {
-        const currentDeposit = Math.round(Number(tenantSnap.data()?.depositBalanceSen ?? 0));
+      for (const tSnap of affectedTenantSnaps) {
+        if (!tSnap.exists) continue;
+        const netDelta = netDeltaByTenantId.get(tSnap.id) || 0;
+        if (netDelta === 0) continue;
+
+        const currentDeposit = Math.round(Number(tSnap.data()?.depositBalanceSen ?? 0));
         const adjRef = db.collection(COLLECTIONS.DEPOSIT_TRANSACTIONS).doc();
         tx.set(adjRef, {
           id: adjRef.id,
-          tenantId: sub.tenantId,
+          tenantId: tSnap.id,
           type: 'ADJUSTMENT',
-          amountSen: -netCreditedDepositSen,
-          label: 'Move-in deposit credit reversed (receipt undone)',
+          amountSen: -netDelta,
+          label:
+            netDelta > 0
+              ? 'Move-in deposit credit reversed (receipt undone)'
+              : 'Deposit share refund reversed (receipt undone)',
           cycleId: sub.cycleId,
           submissionId: subRef.id,
           note: note || '',
           createdBy: PUBLIC_ADMIN_ACTOR,
           createdAt: now,
         });
-        tx.update(tenantRef, {
-          depositBalanceSen: currentDeposit - netCreditedDepositSen,
+        tx.update(tSnap.ref, {
+          depositBalanceSen: currentDeposit - netDelta,
           updatedAt: now,
         });
+      }
+
+      // Remove any auto-created deposit-share bill credits tied to this submission
+      for (const billSnap of linkedBillsSnap.docs) {
+        tx.delete(billSnap.ref);
       }
 
       const patch = {
@@ -2031,36 +2284,147 @@ router.post('/payments/manual', async (req, res, next) => {
       allowNegative: false,
       allowZero: false,
     });
+    const creditDepositSen =
+      body.creditDepositSen !== undefined && body.creditDepositSen !== null
+        ? parseIntSen(body.creditDepositSen, 'creditDepositSen', { allowNegative: false })
+        : 0;
+    const rawRecipientIds = sanitizeStringArray(body.redistributeDepositToTenantIds, 30, 64);
+    const applyBillCreditToRecipients = Boolean(body.applyBillCreditToRecipients);
     const note = typeof body.note === 'string' ? body.note.trim().slice(0, 500) : '';
 
-    const [cycleSnap, tenantSnap] = await Promise.all([
-      db.collection(COLLECTIONS.CYCLES).doc(cycleId).get(),
-      db.collection(COLLECTIONS.TENANTS).doc(tenantId).get(),
-    ]);
-    if (!cycleSnap.exists) {
-      throw new HttpError(404, `Billing cycle ${cycleId} not found.`);
-    }
-    if (!tenantSnap.exists) {
-      throw new HttpError(404, 'Tenant not found.');
-    }
+    const txDoc = await db.runTransaction(async (tx) => {
+      const cycleRef = db.collection(COLLECTIONS.CYCLES).doc(cycleId);
+      const tenantRef = db.collection(COLLECTIONS.TENANTS).doc(tenantId);
+      const recipientIds =
+        creditDepositSen > 0 ? rawRecipientIds.filter((id) => id !== tenantId) : [];
+      const recipientRefs = recipientIds.map((id) => db.collection(COLLECTIONS.TENANTS).doc(id));
 
-    const now = new Date().toISOString();
-    const txRef = db.collection(COLLECTIONS.LEDGER_TRANSACTIONS).doc();
-    const txDoc = {
-      id: txRef.id,
-      cycleId,
-      tenantId,
-      type: 'MANUAL_PAYMENT',
-      amountSen,
-      submissionId: null,
-      relatedTransactionId: null,
-      note,
-      createdBy: PUBLIC_ADMIN_ACTOR,
-      createdAt: now,
-    };
+      const [cycleSnap, tenantSnap, ...recipientSnapsRaw] = await Promise.all([
+        tx.get(cycleRef),
+        tx.get(tenantRef),
+        ...recipientRefs.map((ref) => tx.get(ref)),
+      ]);
+      if (!cycleSnap.exists) {
+        throw new HttpError(404, `Billing cycle ${cycleId} not found.`);
+      }
+      if (!tenantSnap.exists) {
+        throw new HttpError(404, 'Tenant not found.');
+      }
 
-    await txRef.set(txDoc);
+      const recipientSnaps = recipientSnapsRaw.filter((s) => s.exists);
+      const now = new Date().toISOString();
+      const txRef = db.collection(COLLECTIONS.LEDGER_TRANSACTIONS).doc();
+      const record = {
+        id: txRef.id,
+        cycleId,
+        tenantId,
+        type: 'MANUAL_PAYMENT',
+        amountSen,
+        submissionId: null,
+        relatedTransactionId: null,
+        note,
+        createdBy: PUBLIC_ADMIN_ACTOR,
+        createdAt: now,
+      };
+      tx.set(txRef, record);
+
+      if (creditDepositSen > 0) {
+        const payerData = tenantSnap.data() || {};
+        applyDepositCreditAndRedistributionInTx({
+          tx,
+          payerId: tenantId,
+          payerName: String(payerData.name || 'New tenant'),
+          payerCurrentDepositSen: Number(payerData.depositBalanceSen ?? 0),
+          creditDepositSen,
+          recipientSnaps,
+          cycleId,
+          submissionId: null,
+          applyBillCreditToRecipients,
+          note,
+          now,
+        });
+      }
+
+      return record;
+    });
+
     return res.status(201).json(txDoc);
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.post('/deposits/buy-in', async (req, res, next) => {
+  try {
+    const body = req.body || {};
+    const payerTenantId = typeof body.payerTenantId === 'string' ? body.payerTenantId.trim() : '';
+    if (!payerTenantId) {
+      throw new HttpError(400, 'payerTenantId is required.');
+    }
+
+    const amountSen = parseIntSen(body.amountSen, 'amountSen', {
+      allowNegative: false,
+      allowZero: false,
+    });
+
+    const recipientTenantIds = sanitizeStringArray(body.recipientTenantIds, 30, 64).filter(
+      (id) => id !== payerTenantId,
+    );
+    if (recipientTenantIds.length === 0) {
+      throw new HttpError(400, 'Select at least one existing deposit holder to split with.');
+    }
+
+    const cycleId =
+      typeof body.cycleId === 'string' && /^\d{4}-\d{2}$/.test(body.cycleId.trim())
+        ? body.cycleId.trim()
+        : null;
+    const applyBillCreditToRecipients = Boolean(body.applyBillCreditToRecipients);
+    const note = typeof body.note === 'string' ? body.note.trim().slice(0, 500) : '';
+
+    const transactions = await db.runTransaction(async (tx) => {
+      const payerRef = db.collection(COLLECTIONS.TENANTS).doc(payerTenantId);
+      const recipientRefs = recipientTenantIds.map((id) => db.collection(COLLECTIONS.TENANTS).doc(id));
+      const reads = [tx.get(payerRef), ...recipientRefs.map((r) => tx.get(r))];
+      if (cycleId && applyBillCreditToRecipients) {
+        reads.push(tx.get(db.collection(COLLECTIONS.CYCLES).doc(cycleId)));
+      }
+
+      const results = await Promise.all(reads);
+      const payerSnap = results[0];
+      const recipientSnapsRaw = results.slice(1, 1 + recipientRefs.length);
+      const cycleSnap = cycleId && applyBillCreditToRecipients ? results[results.length - 1] : null;
+
+      if (!payerSnap.exists) {
+        throw new HttpError(404, 'New tenant not found.');
+      }
+      if (cycleId && applyBillCreditToRecipients && (!cycleSnap || !cycleSnap.exists)) {
+        throw new HttpError(404, `Billing cycle ${cycleId} not found.`);
+      }
+
+      const recipientSnaps = recipientSnapsRaw.filter((s) => s.exists);
+      if (recipientSnaps.length === 0) {
+        throw new HttpError(400, 'No valid existing deposit holders found.');
+      }
+
+      const payerData = payerSnap.data() || {};
+      const now = new Date().toISOString();
+
+      return applyDepositCreditAndRedistributionInTx({
+        tx,
+        payerId: payerTenantId,
+        payerName: String(payerData.name || 'New tenant'),
+        payerCurrentDepositSen: Number(payerData.depositBalanceSen ?? 0),
+        creditDepositSen: amountSen,
+        recipientSnaps,
+        cycleId,
+        submissionId: null,
+        applyBillCreditToRecipients,
+        note,
+        now,
+      });
+    });
+
+    return res.status(201).json({ transactions });
   } catch (err) {
     return next(err);
   }

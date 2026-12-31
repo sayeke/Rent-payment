@@ -47,11 +47,28 @@ export function getCurrentMalaysiaCycleMeta(dueDayOfMonth = 1, now = new Date())
 }
 
 /**
+ * Returns the initial cycle metadata for a fresh ledger.
+ * Advances December 2026 to January 2027 so new deployments start in January.
+ */
+export function getInitialCycleMeta(dueDayOfMonth = 1, now = new Date()) {
+  const meta = getCurrentMalaysiaCycleMeta(dueDayOfMonth, now);
+  if (meta.id === '2026-12') {
+    const safeDueDay = Math.max(1, Math.min(31, Math.round(dueDayOfMonth || 1)));
+    return {
+      id: '2027-01',
+      label: 'January 2027',
+      dueDate: `2027-01-${String(safeDueDay).padStart(2, '0')}`,
+    };
+  }
+  return meta;
+}
+
+/**
  * Non-PII public house configuration stored in `settings/house`.
  */
 export function buildDefaultPublicHouseSettings(nowIso = new Date().toISOString()) {
   return {
-    houseName: 'House Ledger',
+    houseName: 'C-20-24',
     currency: 'MYR',
     bankName: 'CIMB',
     bankAccountLast4: '',
@@ -93,8 +110,11 @@ export function toPublicHouseSettings(houseDoc, paymentInstructionsDoc = null) {
         ? h.hasDuitNowQr
         : Boolean(h.duitNowQrFileId);
 
+  const rawName = String(h.houseName || '').trim();
+  const houseName = !rawName || rawName === 'House Ledger' ? 'C-20-24' : rawName;
+
   return {
-    houseName: String(h.houseName || 'House Ledger'),
+    houseName,
     currency: 'MYR',
     bankName: String(h.bankName ?? p.bankName ?? 'CIMB'),
     bankAccountLast4: String(h.bankAccountLast4 ?? p.bankAccountLast4 ?? ''),
@@ -215,7 +235,11 @@ export async function ensureBootstrapped() {
     if (!settingsSnap.exists) {
       house = buildDefaultPublicHouseSettings(now);
       writes.push(settingsRef.set(house));
-    } else if (hasLegacyPrivateFields || typeof rawHouse?.hasDuitNowQr !== 'boolean') {
+    } else if (
+      hasLegacyPrivateFields ||
+      typeof rawHouse?.hasDuitNowQr !== 'boolean' ||
+      rawHouse?.houseName === 'House Ledger'
+    ) {
       house = toPublicHouseSettings(rawHouse, paymentInstructions);
       writes.push(settingsRef.set(house));
     } else {
@@ -223,7 +247,7 @@ export async function ensureBootstrapped() {
     }
 
     if (cyclesSnap.empty) {
-      const meta = getCurrentMalaysiaCycleMeta(house.dueDayOfMonth ?? 1);
+      const meta = getInitialCycleMeta(house.dueDayOfMonth ?? 1);
       const cycleRef = db.collection(COLLECTIONS.CYCLES).doc(meta.id);
       writes.push(
         cycleRef.set({
@@ -261,7 +285,7 @@ export async function ensureBootstrapped() {
  */
 export function resolveActiveCycleId(cycles) {
   if (!Array.isArray(cycles) || cycles.length === 0) {
-    return getCurrentMalaysiaCycleMeta().id;
+    return getInitialCycleMeta().id;
   }
   const sorted = [...cycles].sort((a, b) => String(b.id).localeCompare(String(a.id)));
   const latestOpen = sorted.find((c) => c.status === 'open');

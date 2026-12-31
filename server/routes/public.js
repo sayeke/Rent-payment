@@ -1,5 +1,5 @@
 import express from 'express';
-import { ensureBootstrapped, resolveActiveCycleId, toPublicHouseSettings } from '../bootstrap.js';
+import { ensureBootstrapped, resolveActiveCycleId } from '../bootstrap.js';
 import {
   COLLECTIONS,
   db,
@@ -188,7 +188,7 @@ router.get('/health', (_req, res) => {
 
 router.get('/house/overview', async (_req, res, next) => {
   try {
-    const { house } = await ensureBootstrapped();
+    const { mergedHouse } = await ensureBootstrapped();
 
     const [
       cyclesSnap,
@@ -233,7 +233,7 @@ router.get('/house/overview', async (_req, res, next) => {
     const activeCycleId = resolveActiveCycleId(cycles);
 
     return res.json({
-      house: toPublicHouseSettings(house),
+      house: mergedHouse,
       cycles,
       activeCycleId,
       tenants,
@@ -249,59 +249,141 @@ router.get('/house/overview', async (_req, res, next) => {
 });
 
 // ============================================================================
-// GET /api/tenant/:token/portal (Active Personal Link -> Merged House & Submissions)
+// GET /api/house/payment-info (House DuitNow QR & Transfer Info for single shared link)
 // ============================================================================
 
-router.get('/tenant/:token/portal', async (req, res, next) => {
+router.get('/house/payment-info', async (_req, res, next) => {
   try {
     const { mergedHouse } = await ensureBootstrapped();
-    const verified = await verifyTenantToken(req.params.token);
+    return res.json(mergedHouse);
+  } catch (err) {
+    return next(err);
+  }
+});
 
-    if (!verified) {
-      return res.status(404).json({
-        error:
-          'This personal link is invalid or has been revoked. Ask your house admin for your link.',
-      });
+async function buildTenantPortalPayload(tenant, queryCycleId) {
+  const { mergedHouse } = await ensureBootstrapped();
+  const [cyclesSnap, publicSubsSnap, privateSubsSnap] = await Promise.all([
+    db.collection(COLLECTIONS.CYCLES).get(),
+    db.collection(COLLECTIONS.PAYMENT_SUBMISSIONS).get(),
+    db.collection(COLLECTIONS.PAYMENT_SUBMISSION_PRIVATE).get(),
+  ]);
+
+  const cycles = cyclesSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const requestedCycleId =
+    typeof queryCycleId === 'string' && cycles.some((c) => c.id === queryCycleId)
+      ? queryCycleId
+      : null;
+  const activeCycleId = requestedCycleId || resolveActiveCycleId(cycles);
+
+  const privateById = new Map();
+  for (const d of privateSubsSnap.docs) {
+    privateById.set(d.id, d.data());
+  }
+
+  const submissions = sortDescByTime(
+    publicSubsSnap.docs.map((d) =>
+      mergePaymentSubmission({ id: d.id, ...d.data() }, privateById.get(d.id)),
+    ),
+    'submittedAt',
+  );
+
+  return {
+    tenant,
+    house: mergedHouse,
+    activeCycleId,
+    submissions,
+  };
+}
+
+function slugifyTenantName(name) {
+  return String(name || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+async function resolveTenantByIdOrSlug(rawParam) {
+  const needle = typeof rawParam === 'string' ? rawParam.trim() : '';
+  if (!needle) return null;
+
+  // 1. Direct document ID lookup
+  const directSnap = await db.collection(COLLECTIONS.TENANTS).doc(needle).get();
+  if (directSnap.exists) {
+    return toPublicTenant(directSnap.id, directSnap.data());
+  }
+
+  // 2. Fallback: match by readable name slug (e.g. /tenant/danish or /tenant/danish-ab12)
+  const lower = needle.toLowerCase();
+  const needleSlug = slugifyTenantName(needle);
+  if (!needleSlug) return null;
+
+  const allSnap = await db.collection(COLLECTIONS.TENANTS).get();
+  const all = allSnap.docs.map((d) => toPublicTenant(d.id, d.data()));
+
+  // Collision-safe slug first
+  const bySafeSlug = all.filter((t) => {
+    const base = slugifyTenantName(t.name);
+    if (!base) return false;
+    const count = all.filter((other) => slugifyTenantName(other.name) === base).length;
+    const safe = count <= 1 ? base : `${base}-${t.id.slice(0, 4).toLowerCase()}`;
+    return safe.toLowerCase() === lower;
+  });
+  if (bySafeSlug.length > 0) {
+    return bySafeSlug.find((t) => t.status === 'active') ?? bySafeSlug[0];
+  }
+
+  // Plain name slug fallback
+  const byBaseSlug = all.filter((t) => slugifyTenantName(t.name) === needleSlug);
+  if (byBaseSlug.length > 0) {
+    return byBaseSlug.find((t) => t.status === 'active') ?? byBaseSlug[0];
+  }
+
+  return null;
+}
+
+// ============================================================================
+// GET /api/tenants/:tenantId/portal (Single shared link — click name or slug)
+// ============================================================================
+
+router.get('/tenants/:tenantId/portal', async (req, res, next) => {
+  try {
+    const tenant = await resolveTenantByIdOrSlug(req.params.tenantId);
+    if (!tenant) {
+      return res.status(404).json({ error: 'Housemate not found.' });
     }
 
-    const [cyclesSnap, publicSubsSnap, privateSubsSnap] = await Promise.all([
-      db.collection(COLLECTIONS.CYCLES).get(),
-      db.collection(COLLECTIONS.PAYMENT_SUBMISSIONS).get(),
-      db.collection(COLLECTIONS.PAYMENT_SUBMISSION_PRIVATE).get(),
-    ]);
-
-    const cycles = cyclesSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
-    const requestedCycleId =
-      typeof req.query.cycleId === 'string' && cycles.some((c) => c.id === req.query.cycleId)
-        ? req.query.cycleId
-        : null;
-    const activeCycleId = requestedCycleId || resolveActiveCycleId(cycles);
-
-    const privateById = new Map();
-    for (const d of privateSubsSnap.docs) {
-      privateById.set(d.id, d.data());
-    }
-
-    const submissions = sortDescByTime(
-      publicSubsSnap.docs.map((d) =>
-        mergePaymentSubmission({ id: d.id, ...d.data() }, privateById.get(d.id)),
-      ),
-      'submittedAt',
-    );
-
-    return res.json({
-      tenant: verified.tenant,
-      house: mergedHouse,
-      activeCycleId,
-      submissions,
-    });
+    const payload = await buildTenantPortalPayload(tenant, req.query.cycleId);
+    return res.json(payload);
   } catch (err) {
     return next(err);
   }
 });
 
 // ============================================================================
-// GET /api/files/:fileId (Header-only Auth for `payment_receipt` & `duitnow_qr`)
+// GET /api/tenant/:token/portal (Legacy link fallback for old bookmarks)
+// ============================================================================
+
+router.get('/tenant/:token/portal', async (req, res, next) => {
+  try {
+    const verified = await verifyTenantToken(req.params.token);
+
+    if (!verified) {
+      return res.status(404).json({
+        error: 'This link is invalid or unavailable. Go back to the house page and tap your name.',
+      });
+    }
+
+    const payload = await buildTenantPortalPayload(verified.tenant, req.query.cycleId);
+    return res.json(payload);
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// ============================================================================
+// GET /api/files/:fileId (House file streaming: utility bills, DuitNow QR, receipts)
 // ============================================================================
 
 router.get('/files/:fileId', async (req, res, next) => {
@@ -311,45 +393,11 @@ router.get('/files/:fileId', async (req, res, next) => {
       return res.status(404).json({ error: 'File not found.' });
     }
 
-    if (file.kind === 'utility_bill') {
-      res.setHeader('Content-Type', file.mimeType);
-      res.setHeader('Content-Length', String(file.buffer.byteLength));
-      res.setHeader('Content-Disposition', `inline; filename="${file.fileName}"`);
-      res.setHeader('X-Content-Type-Options', 'nosniff');
-      res.setHeader('Cache-Control', 'private, max-age=300');
-      return res.status(200).send(file.buffer);
-    }
-
-    if (file.kind === 'payment_receipt' || file.kind === 'duitnow_qr') {
-      let authorized = false;
-
-      if (
-        typeof req.headers.authorization === 'string' &&
-        req.headers.authorization.startsWith('Bearer ')
-      ) {
-        const adminResult = await verifyBearerAdminToken(req);
-        if (adminResult.ok) {
-          authorized = true;
-        }
-      }
-
-      if (!authorized) {
-        const headerTenantToken =
-          typeof req.headers['x-tenant-token'] === 'string' ? req.headers['x-tenant-token'] : '';
-        if (headerTenantToken) {
-          const verifiedTenant = await verifyTenantToken(headerTenantToken);
-          if (verifiedTenant) {
-            authorized = true;
-          }
-        }
-      }
-
-      if (!authorized) {
-        return res.status(401).json({
-          error: 'Authorization required to access this protected file.',
-        });
-      }
-
+    if (
+      file.kind === 'utility_bill' ||
+      file.kind === 'duitnow_qr' ||
+      file.kind === 'payment_receipt'
+    ) {
       res.setHeader('Content-Type', file.mimeType);
       res.setHeader('Content-Length', String(file.buffer.byteLength));
       res.setHeader('Content-Disposition', `inline; filename="${file.fileName}"`);
@@ -365,21 +413,13 @@ router.get('/files/:fileId', async (req, res, next) => {
 });
 
 // ============================================================================
-// POST /api/tenant/:token/submissions
+// Shared Receipt Submission Handler
 // ============================================================================
 
-router.post('/tenant/:token/submissions', async (req, res, next) => {
+async function handleTenantReceiptSubmission(tenant, req, res, next) {
   let savedFileId = null;
 
   try {
-    const verified = await verifyTenantToken(req.params.token);
-    if (!verified) {
-      return res.status(404).json({
-        error: 'This personal link is invalid or has been revoked.',
-      });
-    }
-
-    const { tenant } = verified;
     if (tenant.status !== 'active') {
       return res.status(403).json({
         error: 'This tenant profile has moved out and cannot submit new payment receipts.',
@@ -572,6 +612,42 @@ router.post('/tenant/:token/submissions', async (req, res, next) => {
     if (err instanceof StorageValidationError) {
       return res.status(err.status).json({ error: err.message, code: err.code });
     }
+    return next(err);
+  }
+}
+
+// ============================================================================
+// POST /api/tenants/:tenantId/submissions (Single shared link submission)
+// ============================================================================
+
+router.post('/tenants/:tenantId/submissions', async (req, res, next) => {
+  try {
+    const tenant = await resolveTenantByIdOrSlug(req.params.tenantId);
+    if (!tenant) {
+      return res.status(404).json({ error: 'Housemate not found.' });
+    }
+
+    return handleTenantReceiptSubmission(tenant, req, res, next);
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// ============================================================================
+// POST /api/tenant/:token/submissions (Legacy fallback)
+// ============================================================================
+
+router.post('/tenant/:token/submissions', async (req, res, next) => {
+  try {
+    const verified = await verifyTenantToken(req.params.token);
+    if (!verified) {
+      return res.status(404).json({
+        error: 'This link is invalid or unavailable. Go back to the house page and tap your name.',
+      });
+    }
+
+    return handleTenantReceiptSubmission(verified.tenant, req, res, next);
+  } catch (err) {
     return next(err);
   }
 });
