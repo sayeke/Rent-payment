@@ -1,0 +1,555 @@
+{
+  "entities": {
+    "HouseSettings": {
+      "title": "House Settings (Public Non-PII)",
+      "description": "Public-safe house configuration and move-in fee template stored at /settings/house. Carries zero PII and zero raw bank account numbers or DuitNow IDs.",
+      "type": "object",
+      "properties": {
+        "houseName": {
+          "type": "string",
+          "description": "Display name for the shared house ledger.",
+          "maxLength": 100
+        },
+        "currency": {
+          "type": "string",
+          "enum": ["MYR"],
+          "description": "Fixed currency code (Malaysian Ringgit)."
+        },
+        "bankName": {
+          "type": "string",
+          "description": "Public bank label (e.g. CIMB).",
+          "maxLength": 60
+        },
+        "bankAccountLast4": {
+          "type": "string",
+          "description": "Optional non-sensitive last 4 digits indicator.",
+          "maxLength": 4,
+          "pattern": "^[0-9]{0,4}$"
+        },
+        "hasDuitNowQr": {
+          "type": "boolean",
+          "description": "Safe boolean indicator showing whether a DuitNow QR image has been configured."
+        },
+        "defaultRoundingMode": {
+          "type": "string",
+          "enum": ["smart", "exact", "round_up_10"],
+          "description": "Default per-person bill split rounding mode."
+        },
+        "dueDayOfMonth": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 31,
+          "description": "Default day of month when rent and bills are due."
+        },
+        "moveInFeeTemplate": {
+          "type": "array",
+          "maxItems": 20,
+          "description": "Reusable new-tenant move-in fee items (e.g. TA FEE, Deposit, Locker key).",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string", "maxLength": 64 },
+              "label": { "type": "string", "maxLength": 80 },
+              "amountSen": { "type": "integer" },
+              "creditsDeposit": { "type": "boolean" },
+              "enabled": { "type": "boolean" }
+            },
+            "required": ["id", "label", "amountSen", "creditsDeposit", "enabled"]
+          }
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "ISO-8601 UTC timestamp of the last settings update."
+        }
+      },
+      "required": [
+        "houseName",
+        "currency",
+        "bankName",
+        "hasDuitNowQr",
+        "defaultRoundingMode",
+        "dueDayOfMonth",
+        "moveInFeeTemplate",
+        "updatedAt"
+      ]
+    },
+    "PaymentInstructions": {
+      "title": "Payment Instructions (Server-Only)",
+      "description": "Server-only payout coordinates stored at /settings/payment_instructions. Never readable by direct client Firestore access; returned exclusively via authenticated Admin and active Tenant portal APIs.",
+      "type": "object",
+      "properties": {
+        "payeeName": {
+          "type": "string",
+          "description": "Expected recipient name for transfer display and OCR verification.",
+          "maxLength": 120
+        },
+        "payeeAliases": {
+          "type": "array",
+          "items": { "type": "string", "maxLength": 120 },
+          "maxItems": 20,
+          "description": "Alternate recipient name spellings or bank truncations matched by OCR."
+        },
+        "bankName": {
+          "type": "string",
+          "description": "Expected recipient bank name (e.g. CIMB).",
+          "maxLength": 60
+        },
+        "bankAccountNumber": {
+          "type": "string",
+          "description": "Recipient bank account number shown only to authenticated tenants and admin.",
+          "maxLength": 40
+        },
+        "bankAccountLast4": {
+          "type": "string",
+          "description": "Optional last 4 digits of bank account for OCR verification.",
+          "maxLength": 4,
+          "pattern": "^[0-9]{0,4}$"
+        },
+        "duitNowId": {
+          "type": "string",
+          "description": "Optional DuitNow proxy/ID shown only to authenticated tenants and admin.",
+          "maxLength": 60
+        },
+        "duitNowQrFileId": {
+          "type": ["string", "null"],
+          "description": "Reference to receipt_files document ID for the uploaded DuitNow QR image.",
+          "maxLength": 128
+        },
+        "duitNowQrMimeType": {
+          "type": ["string", "null"],
+          "description": "MIME type of the uploaded DuitNow QR image.",
+          "maxLength": 60
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "payeeName",
+        "payeeAliases",
+        "bankName",
+        "bankAccountNumber",
+        "updatedAt"
+      ]
+    },
+    "AdminConfig": {
+      "title": "Admin Access Configuration",
+      "description": "Server-only allowlist of verified Google Admin email addresses. Never readable by unauthenticated or non-admin clients.",
+      "type": "object",
+      "properties": {
+        "adminEmails": {
+          "type": "array",
+          "items": { "type": "string", "format": "email", "maxLength": 160 },
+          "maxItems": 20,
+          "description": "Lowercase verified Google account emails authorized for admin API operations."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "ISO-8601 UTC timestamp of the last allowlist update."
+        }
+      },
+      "required": ["adminEmails", "updatedAt"]
+    },
+    "Tenant": {
+      "title": "Tenant",
+      "description": "Public-safe housemate profile containing rent, split defaults, and held deposit counter. Carries zero PII and no access tokens.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "name": { "type": "string", "maxLength": 80 },
+        "roomLabel": { "type": "string", "maxLength": 40 },
+        "baseRentSen": { "type": "integer", "minimum": 0 },
+        "isHouseLead": { "type": "boolean" },
+        "includeInDefaultSplits": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["active", "moved_out"] },
+        "depositBalanceSen": { "type": "integer" },
+        "moveInDate": { "type": ["string", "null"], "maxLength": 20 },
+        "moveOutDate": { "type": ["string", "null"], "maxLength": 20 },
+        "sortOrder": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "name",
+        "baseRentSen",
+        "isHouseLead",
+        "includeInDefaultSplits",
+        "status",
+        "depositBalanceSen",
+        "sortOrder",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TenantToken": {
+      "title": "Tenant Personal Link Token",
+      "description": "Server-only mapping from unguessable base64url personal portal token to tenantId plus optional private admin notes.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "maxLength": 64 },
+        "active": { "type": "boolean" },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "rotatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "active", "createdAt"]
+    },
+    "FixedBillTemplate": {
+      "title": "Fixed Shared Bill Template",
+      "description": "Recurring shared house bill template (e.g. WiFi) copied into new billing cycles.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "label": { "type": "string", "maxLength": 100 },
+        "amountSen": { "type": "integer" },
+        "participantIds": {
+          "type": "array",
+          "items": { "type": "string", "maxLength": 64 },
+          "maxItems": 30
+        },
+        "roundingMode": { "type": "string", "enum": ["smart", "exact", "round_up_10"] },
+        "manualOverrides": {
+          "type": "object",
+          "additionalProperties": { "type": "integer" }
+        },
+        "active": { "type": "boolean" },
+        "sortOrder": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "label",
+        "amountSen",
+        "participantIds",
+        "active",
+        "sortOrder",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BillingCycle": {
+      "title": "Billing Cycle",
+      "description": "Monthly billing cycle identified by YYYY-MM.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}$" },
+        "label": { "type": "string", "maxLength": 60 },
+        "dueDate": { "type": "string", "maxLength": 20 },
+        "status": { "type": "string", "enum": ["open", "closed"] },
+        "roundingMode": { "type": "string", "enum": ["smart", "exact", "round_up_10"] },
+        "rolloverAppliedFromCycleId": { "type": ["string", "null"], "maxLength": 16 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "label", "dueDate", "status", "roundingMode", "createdAt", "updatedAt"]
+    },
+    "BillItem": {
+      "title": "Bill Item",
+      "description": "Line item in a billing cycle (per-tenant rent, fixed shared, variable shared with optional utility proof, or misc equal/individual/reimbursement).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "cycleId": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}$" },
+        "type": { "type": "string", "enum": ["rent", "fixed_shared", "variable_shared", "misc"] },
+        "label": { "type": "string", "maxLength": 120 },
+        "totalAmountSen": { "type": "integer" },
+        "splitMode": { "type": "string", "enum": ["equal", "individual", "reimbursement"] },
+        "participantIds": {
+          "type": "array",
+          "items": { "type": "string", "maxLength": 64 },
+          "maxItems": 30
+        },
+        "tenantId": { "type": ["string", "null"], "maxLength": 64 },
+        "paidByTenantId": { "type": ["string", "null"], "maxLength": 64 },
+        "roundingMode": { "type": "string", "enum": ["smart", "exact", "round_up_10"] },
+        "manualOverrides": {
+          "type": "object",
+          "additionalProperties": { "type": "integer" }
+        },
+        "templateId": { "type": ["string", "null"], "maxLength": 64 },
+        "sourceCycleId": { "type": ["string", "null"], "maxLength": 16 },
+        "isCarryOver": { "type": "boolean" },
+        "creditsDeposit": { "type": "boolean" },
+        "billProofFileId": { "type": ["string", "null"], "maxLength": 128 },
+        "billProofName": { "type": ["string", "null"], "maxLength": 160 },
+        "billProofMimeType": { "type": ["string", "null"], "maxLength": 60 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "sortOrder": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "cycleId",
+        "type",
+        "label",
+        "totalAmountSen",
+        "participantIds",
+        "sortOrder",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PaymentSubmission": {
+      "title": "Payment Receipt Submission (Public Non-PII Summary)",
+      "description": "Public-safe payment submission status summary synced in realtime. Contains zero receipt file IDs, zero filenames, zero tenant notes, zero raw OCR text, and zero admin emails.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "cycleId": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}$" },
+        "tenantId": { "type": "string", "maxLength": 64 },
+        "tenantName": { "type": "string", "maxLength": 80 },
+        "status": {
+          "type": "string",
+          "enum": ["PENDING_REVIEW", "CONFIRMED_FULL", "CONFIRMED_PARTIAL", "REJECTED", "REVERSED"]
+        },
+        "hasReceiptFile": { "type": "boolean" },
+        "ocrSummaryBadge": {
+          "type": "object",
+          "description": "Non-PII OCR verification badge flags only.",
+          "properties": {
+            "amountMatchStatus": {
+              "type": "string",
+              "enum": ["EXACT_MATCH", "PARTIAL", "OVERPAY", "UNREADABLE"]
+            },
+            "payeeMatchStatus": {
+              "type": "string",
+              "enum": ["MATCH", "PARTIAL_TRUNCATED", "MISMATCH", "NOT_FOUND"]
+            },
+            "transactionStatus": {
+              "type": "string",
+              "enum": ["SUCCESS", "FAILED_OR_PENDING", "UNKNOWN"]
+            },
+            "isDuplicate": { "type": "boolean" },
+            "warningCount": { "type": "integer", "minimum": 0 }
+          },
+          "required": [
+            "amountMatchStatus",
+            "payeeMatchStatus",
+            "transactionStatus",
+            "isDuplicate",
+            "warningCount"
+          ]
+        },
+        "declaredAmountSen": { "type": ["integer", "null"] },
+        "confirmedAmountSen": { "type": "integer", "minimum": 0 },
+        "ledgerTransactionId": { "type": ["string", "null"], "maxLength": 64 },
+        "rejectionReasonCode": {
+          "type": ["string", "null"],
+          "enum": [
+            "WRONG_PAYEE",
+            "WRONG_AMOUNT",
+            "UNREADABLE",
+            "DUPLICATE",
+            "NOT_RECEIVED",
+            "FAILED_TXN",
+            "OTHER",
+            null
+          ]
+        },
+        "rejectionNote": { "type": ["string", "null"], "maxLength": 500 },
+        "reviewedBy": {
+          "type": ["string", "null"],
+          "maxLength": 80,
+          "description": "Non-PII public actor label (e.g. 'House Admin'); never stores personal email."
+        },
+        "reviewedAt": { "type": ["string", "null"], "format": "date-time" },
+        "submittedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "cycleId",
+        "tenantId",
+        "tenantName",
+        "status",
+        "hasReceiptFile",
+        "confirmedAmountSen",
+        "submittedAt",
+        "updatedAt"
+      ]
+    },
+    "PaymentSubmissionPrivate": {
+      "title": "Payment Receipt Private Metadata & OCR Details (Server-Only)",
+      "description": "Server-only private receipt metadata, file hashes, reference IDs, sanitized OCR summary (excluding raw text dumps), and admin email attribution. Denied to all direct client Firestore reads and writes.",
+      "type": "object",
+      "properties": {
+        "submissionId": { "type": "string", "maxLength": 64 },
+        "cycleId": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}$" },
+        "tenantId": { "type": "string", "maxLength": 64 },
+        "receiptFileId": { "type": "string", "maxLength": 128 },
+        "fileName": { "type": "string", "maxLength": 180 },
+        "mimeType": {
+          "type": "string",
+          "enum": ["image/png", "image/jpeg", "image/webp", "application/pdf"]
+        },
+        "fileSizeBytes": { "type": "integer", "minimum": 1, "maximum": 716800 },
+        "fileSha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "tenantNote": { "type": "string", "maxLength": 500 },
+        "ocrResult": {
+          "type": "object",
+          "description": "Structured assist-only OCR verification fields (without rawTextSnippet or amountCandidates); never auto-confirms payments."
+        },
+        "reviewedByEmail": {
+          "type": ["string", "null"],
+          "format": "email",
+          "maxLength": 160,
+          "description": "Server-only audit attribution storing the verified Admin email."
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "submissionId",
+        "cycleId",
+        "tenantId",
+        "receiptFileId",
+        "fileName",
+        "mimeType",
+        "fileSizeBytes",
+        "fileSha256",
+        "ocrResult",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LedgerTransaction": {
+      "title": "Ledger Transaction",
+      "description": "Append-only confirmed payment, reversal, or carryover settlement entry written exclusively by verified Admin actions.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "cycleId": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}$" },
+        "tenantId": { "type": "string", "maxLength": 64 },
+        "type": {
+          "type": "string",
+          "enum": ["RECEIPT_CONFIRM", "MANUAL_PAYMENT", "REVERSAL", "CARRYOVER_SETTLED"]
+        },
+        "amountSen": { "type": "integer" },
+        "submissionId": { "type": ["string", "null"], "maxLength": 64 },
+        "relatedTransactionId": { "type": ["string", "null"], "maxLength": 64 },
+        "note": { "type": "string", "maxLength": 500 },
+        "createdBy": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Non-PII public actor label (e.g. 'House Admin'); never stores personal email."
+        },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "cycleId", "tenantId", "type", "amountSen", "createdBy", "createdAt"]
+    },
+    "DepositTransaction": {
+      "title": "Deposit Transaction",
+      "description": "Append-only deposit vault audit log tracking move-in deposits, top-ups, deductions, refunds, and adjustments.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "tenantId": { "type": "string", "maxLength": 64 },
+        "type": {
+          "type": "string",
+          "enum": ["MOVE_IN", "TOP_UP", "DEDUCTION", "REFUND", "ADJUSTMENT"]
+        },
+        "amountSen": { "type": "integer" },
+        "label": { "type": "string", "maxLength": 120 },
+        "cycleId": { "type": ["string", "null"], "maxLength": 16 },
+        "submissionId": { "type": ["string", "null"], "maxLength": 64 },
+        "note": { "type": "string", "maxLength": 500 },
+        "createdBy": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Non-PII public actor label (e.g. 'House Admin'); never stores personal email."
+        },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "tenantId", "type", "amountSen", "label", "createdBy", "createdAt"]
+    },
+    "ReceiptFile": {
+      "title": "Binary Receipt or Proof File",
+      "description": "Server-only binary blob document storing payment receipts, utility bill proofs, or DuitNow QR images as native Firestore bytesValue (max 700 KiB).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "kind": {
+          "type": "string",
+          "enum": ["payment_receipt", "utility_bill", "duitnow_qr"]
+        },
+        "tenantId": { "type": ["string", "null"], "maxLength": 64 },
+        "cycleId": { "type": ["string", "null"], "maxLength": 16 },
+        "fileName": { "type": "string", "maxLength": 180 },
+        "mimeType": {
+          "type": "string",
+          "enum": ["image/png", "image/jpeg", "image/webp", "application/pdf"]
+        },
+        "sizeBytes": { "type": "integer", "minimum": 1, "maximum": 716800 },
+        "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "data": {
+          "type": "string",
+          "format": "byte",
+          "description": "Raw binary payload stored as native Firestore bytesValue (<= 700 KiB); never returned in JSON list endpoints."
+        },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "kind", "fileName", "mimeType", "sizeBytes", "sha256", "data", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/settings/house": {
+      "schema": "HouseSettings",
+      "description": "Public non-PII house configuration and move-in fee template (zero bank account numbers or DuitNow IDs)."
+    },
+    "/settings/payment_instructions": {
+      "schema": "PaymentInstructions",
+      "description": "Server-only payout coordinates (payee name, bank account number, DuitNow ID/QR file reference). Denied to all client SDK access."
+    },
+    "/admin_config/{configId}": {
+      "schema": "AdminConfig",
+      "description": "Server-only admin email allowlist (document ID: access). Denied to all client SDK access."
+    },
+    "/tenants/{tenantId}": {
+      "schema": "Tenant",
+      "description": "Public-safe housemate profiles and held deposit counters (zero PII, no access tokens)."
+    },
+    "/tenant_tokens/{token}": {
+      "schema": "TenantToken",
+      "description": "Server-only mapping of unguessable personal portal link tokens to tenants. Denied to all client SDK access."
+    },
+    "/fixed_bills/{billId}": {
+      "schema": "FixedBillTemplate",
+      "description": "Recurring shared house bill templates."
+    },
+    "/cycles/{cycleId}": {
+      "schema": "BillingCycle",
+      "description": "Monthly billing cycles keyed by YYYY-MM."
+    },
+    "/bill_items/{billItemId}": {
+      "schema": "BillItem",
+      "description": "Per-cycle rent, fixed shared, variable shared, and misc/reimbursement bill items."
+    },
+    "/payment_submissions/{submissionId}": {
+      "schema": "PaymentSubmission",
+      "description": "Public non-PII payment submission status summaries synced in realtime (zero OCR text, zero file refs, zero admin emails)."
+    },
+    "/payment_submission_private/{submissionId}": {
+      "schema": "PaymentSubmissionPrivate",
+      "description": "Server-only receipt file metadata, hashes, OCR verification details, and admin email attribution. Denied to all client SDK access."
+    },
+    "/ledger_transactions/{transactionId}": {
+      "schema": "LedgerTransaction",
+      "description": "Append-only confirmed payment, reversal, and rollover settlement transactions (non-PII actor label)."
+    },
+    "/deposit_transactions/{transactionId}": {
+      "schema": "DepositTransaction",
+      "description": "Append-only deposit vault audit trail (non-PII actor label)."
+    },
+    "/receipt_files/{fileId}": {
+      "schema": "ReceiptFile",
+      "description": "Server-only binary receipt, utility bill proof, and DuitNow QR blobs streamed via header-authenticated Express endpoints."
+    }
+  }
+}

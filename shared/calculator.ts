@@ -394,19 +394,25 @@ export function computeTenantStatement(params: ComputeTenantStatementParams): Te
   const totalDueSen = normalizeZero(chargesTotalSen + creditsTotalSen);
 
   let confirmedPaidSen = 0;
+  let hasCarryOverSettledTx = false;
   for (const tx of ledgerTransactions) {
     if (tx.cycleId === cycleId && tx.tenantId === tenant.id) {
+      if (tx.type === 'CARRYOVER_SETTLED') {
+        hasCarryOverSettledTx = true;
+        continue;
+      }
       confirmedPaidSen += Math.round(tx.amountSen);
     }
   }
   confirmedPaidSen = normalizeZero(confirmedPaidSen);
+  const effectiveCarriedForward = isCarriedForward || hasCarryOverSettledTx;
 
   let pendingSubmissionCount = 0;
   let pendingReviewSen = 0;
   for (const sub of submissions) {
     if (sub.cycleId === cycleId && sub.tenantId === tenant.id && sub.status === 'PENDING_REVIEW') {
       pendingSubmissionCount += 1;
-      const estimatedSen = sub.declaredAmountSen ?? sub.ocrResult.amountSen ?? 0;
+      const estimatedSen = sub.declaredAmountSen ?? sub.ocrResult?.amountSen ?? 0;
       if (Number.isFinite(estimatedSen) && estimatedSen > 0) {
         pendingReviewSen += Math.round(estimatedSen);
       }
@@ -419,7 +425,7 @@ export function computeTenantStatement(params: ComputeTenantStatementParams): Te
   let status: StatementStatus;
   if (tenant.isHouseLead) {
     status = 'SELF_SETTLED';
-  } else if (isCarriedForward) {
+  } else if (effectiveCarriedForward) {
     status = 'CARRIED_FORWARD';
   } else if (balanceSen === 0) {
     status = 'PAID';
@@ -448,7 +454,7 @@ export function computeTenantStatement(params: ComputeTenantStatementParams): Te
     balanceSen,
     status,
     formulaString: formatStatementFormula(lines),
-    isCarriedForward,
+    isCarriedForward: effectiveCarriedForward,
   };
 }
 
@@ -534,10 +540,12 @@ export function computeCycleOverview(params: ComputeCycleOverviewParams): CycleO
     }
     collectiblePaidSen += stmt.confirmedPaidSen;
 
-    if (stmt.balanceSen > 0 && stmt.status !== 'CARRIED_FORWARD') {
-      totalOutstandingSen += stmt.balanceSen;
-    } else if (stmt.balanceSen < 0) {
-      totalOverpaymentCreditsSen += Math.abs(stmt.balanceSen);
+    if (stmt.status !== 'CARRIED_FORWARD') {
+      if (stmt.balanceSen > 0) {
+        totalOutstandingSen += stmt.balanceSen;
+      } else if (stmt.balanceSen < 0) {
+        totalOverpaymentCreditsSen += Math.abs(stmt.balanceSen);
+      }
     }
 
     pendingReviewCount += stmt.pendingSubmissionCount;

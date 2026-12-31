@@ -36,6 +36,7 @@ export const COLLECTIONS = {
   CYCLES: 'cycles',
   BILL_ITEMS: 'bill_items',
   PAYMENT_SUBMISSIONS: 'payment_submissions',
+  PAYMENT_SUBMISSION_PRIVATE: 'payment_submission_private',
   LEDGER_TRANSACTIONS: 'ledger_transactions',
   DEPOSIT_TRANSACTIONS: 'deposit_transactions',
   RECEIPT_FILES: 'receipt_files',
@@ -44,7 +45,7 @@ export const COLLECTIONS = {
 export type CollectionName = (typeof COLLECTIONS)[keyof typeof COLLECTIONS];
 
 // ============================================================================
-// House Settings & Move-In Template (Public-safe, Zero PII)
+// House Settings & Move-In Template (Public-safe `settings/house` vs server-only `settings/payment_instructions`)
 // ============================================================================
 
 export interface MoveInFeeTemplateItem {
@@ -56,27 +57,50 @@ export interface MoveInFeeTemplateItem {
   enabled: boolean;
 }
 
+/** Server-only payout coordinates stored in `settings/payment_instructions` (never world-readable). */
+export interface PaymentInstructionsSettings {
+  payeeName: string;
+  payeeAliases: string[];
+  bankName: string;
+  bankAccountNumber: string;
+  bankAccountLast4?: string;
+  duitNowId?: string;
+  duitNowQrFileId?: string | null;
+  duitNowQrMimeType?: string | null;
+  updatedAt: IsoTimestamp;
+}
+
+/**
+ * Public `settings/house` carries ONLY non-PII house configuration (`houseName`, `currency`,
+ * `bankName`, `bankAccountLast4`, `hasDuitNowQr`, `defaultRoundingMode`, `dueDayOfMonth`,
+ * `moveInFeeTemplate`, `updatedAt`).
+ * Private payout fields (`payeeName`, `payeeAliases`, `bankAccountNumber`, `duitNowId`,
+ * `duitNowQrFileId`, `duitNowQrMimeType`) live in server-only `settings/payment_instructions`
+ * and are merged onto `HouseSettings` exclusively by authenticated Admin & Tenant portal endpoints.
+ */
 export interface HouseSettings {
   houseName: string;
   currency: 'MYR';
-  /** Expected recipient display name for OCR verification (default: 'Muhammad Aryan Aares'). */
-  payeeName: string;
-  /** Optional alternate payee names/abbreviations recognized by OCR. */
-  payeeAliases: string[];
-  /** Expected recipient bank name for OCR verification (default: 'CIMB'). */
+  /** Expected recipient display name (server-only in `settings/payment_instructions`; merged on authenticated endpoints). */
+  payeeName?: string;
+  /** Optional alternate payee names/abbreviations recognized by OCR (server-only). */
+  payeeAliases?: string[];
+  /** Expected recipient bank name (default: 'CIMB'). */
   bankName: string;
-  /** Optional bank account number displayed to tenants on "How to Pay". */
-  bankAccountNumber: string;
+  /** Optional bank account number displayed to authenticated tenants on "How to Pay" (server-only). */
+  bankAccountNumber?: string;
   /** Optional last 4 digits of recipient bank account for OCR verification. */
   bankAccountLast4?: string;
-  /** Optional DuitNow ID/proxy shown on "How to Pay". */
+  /** Optional DuitNow ID/proxy shown to authenticated tenants on "How to Pay" (server-only). */
   duitNowId?: string;
-  /** Optional file ID in `receipt_files` for the house DuitNow QR image. */
+  /** Safe boolean indicator telling public views whether a DuitNow QR has been configured. */
+  hasDuitNowQr?: boolean;
+  /** Optional file ID in `receipt_files` for the house DuitNow QR image (server-only). */
   duitNowQrFileId?: string | null;
   duitNowQrMimeType?: string | null;
   defaultRoundingMode: RoundingMode;
   dueDayOfMonth: number;
-  whatsappHeader: string;
+  whatsappHeader?: string;
   moveInFeeTemplate: MoveInFeeTemplateItem[];
   updatedAt: IsoTimestamp;
 }
@@ -388,25 +412,60 @@ export interface LedgerTransaction {
   createdAt: IsoTimestamp;
 }
 
+/** Safe non-PII OCR verification badge stored on public `payment_submissions/{id}`. */
+export interface OcrSummaryBadge {
+  amountMatchStatus: OcrAmountMatchStatus;
+  payeeMatchStatus: OcrPayeeMatchStatus;
+  transactionStatus: OcrTransactionStatus;
+  isDuplicate: boolean;
+  warningCount: number;
+}
+
+/**
+ * Server-only private receipt metadata and OCR verification details stored in
+ * `payment_submission_private/{submissionId}` (never world-readable).
+ */
+export interface PaymentSubmissionPrivate {
+  submissionId: string;
+  cycleId: CycleId;
+  tenantId: string;
+  receiptFileId: string;
+  fileName: string;
+  mimeType: string;
+  fileSizeBytes: number;
+  fileSha256: string;
+  tenantNote?: string;
+  ocrResult: OcrVerificationSummary;
+  reviewedByEmail?: string | null;
+  createdAt: IsoTimestamp;
+  updatedAt: IsoTimestamp;
+}
+
 export interface PaymentSubmission {
   id: string;
   cycleId: CycleId;
   tenantId: string;
   tenantName: string;
   status: PaymentSubmissionStatus;
-  receiptFileId: string;
-  fileName: string;
-  mimeType: string;
-  fileSizeBytes: number;
-  fileSha256: string;
+  /** Safe boolean indicating whether a receipt binary is still attached. */
+  hasReceiptFile?: boolean;
+  /** Non-PII summary badge safe for public `payment_submissions`. */
+  ocrSummaryBadge?: OcrSummaryBadge;
+  /** Private receipt fields populated on authenticated Admin & Tenant portal endpoints. */
+  receiptFileId?: string;
+  fileName?: string;
+  mimeType?: string;
+  fileSizeBytes?: number;
+  fileSha256?: string;
   declaredAmountSen?: Sen | null;
   tenantNote?: string;
-  ocrResult: OcrVerificationSummary;
+  ocrResult?: OcrVerificationSummary;
   /** Always `0` while `PENDING_REVIEW` or `REJECTED`; set manually by Admin upon confirmation. */
   confirmedAmountSen: Sen;
   ledgerTransactionId?: string | null;
   rejectionReasonCode?: RejectionReasonCode | null;
   rejectionNote?: string | null;
+  /** Non-PII public actor label (e.g. `'House Admin'`). */
   reviewedBy?: string | null;
   reviewedAt?: IsoTimestamp | null;
   submittedAt: IsoTimestamp;

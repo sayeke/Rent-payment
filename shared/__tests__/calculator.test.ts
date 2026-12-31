@@ -603,4 +603,49 @@ describe('Month rollover candidates & move-out deposit settlement', () => {
     expect(withCredit.netRefundSen).toBe(140660);
     expect(withCredit.direction).toBe('REFUND_TO_TENANT');
   });
+
+  it('excludes CARRYOVER_SETTLED from confirmedPaidSen, collectiblePaidSen, outstanding, and overpayment KPIs', () => {
+    const tenants = [
+      makeTenant({ id: 'atie', name: 'Atie', sortOrder: 1 }),
+      makeTenant({ id: 'dannish', name: 'Dannish', sortOrder: 2 }),
+    ];
+    const bills: BillItem[] = [
+      makeBill({ id: 'b1', cycleId: '2026-12', type: 'rent', label: 'Rent', tenantId: 'atie', totalAmountSen: 50000 }),
+      makeBill({ id: 'b2', cycleId: '2026-12', type: 'rent', label: 'Rent', tenantId: 'dannish', totalAmountSen: 40000 }),
+    ];
+    const txs: LedgerTransaction[] = [
+      // Atie paid RM 300 in Dec; RM 200 unpaid rolled over to Jan
+      { id: 't1', cycleId: '2026-12', tenantId: 'atie', type: 'RECEIPT_CONFIRM', amountSen: 30000, createdBy: 'House Admin', createdAt: NOW },
+      { id: 't2', cycleId: '2026-12', tenantId: 'atie', type: 'CARRYOVER_SETTLED', amountSen: 20000, createdBy: 'House Admin', createdAt: NOW },
+      // Dannish overpaid RM 406.60 in Dec; -RM 6.60 credit rolled over to Jan
+      { id: 't3', cycleId: '2026-12', tenantId: 'dannish', type: 'RECEIPT_CONFIRM', amountSen: 40660, createdBy: 'House Admin', createdAt: NOW },
+      { id: 't4', cycleId: '2026-12', tenantId: 'dannish', type: 'CARRYOVER_SETTLED', amountSen: -660, createdBy: 'House Admin', createdAt: NOW },
+    ];
+
+    const overview = computeCycleOverview({
+      cycleId: '2026-12',
+      tenants,
+      billItems: bills,
+      ledgerTransactions: txs,
+    });
+
+    const atieStmt = overview.statements.find((s) => s.tenantId === 'atie')!;
+    const danStmt = overview.statements.find((s) => s.tenantId === 'dannish')!;
+
+    expect(atieStmt.status).toBe('CARRIED_FORWARD');
+    expect(atieStmt.isCarriedForward).toBe(true);
+    expect(atieStmt.confirmedPaidSen).toBe(30000);
+    expect(atieStmt.balanceSen).toBe(20000);
+
+    expect(danStmt.status).toBe('CARRIED_FORWARD');
+    expect(danStmt.isCarriedForward).toBe(true);
+    expect(danStmt.confirmedPaidSen).toBe(40660);
+    expect(danStmt.balanceSen).toBe(-660);
+
+    expect(overview.collectiblePaidSen).toBe(30000 + 40660);
+    expect(overview.totalOutstandingSen).toBe(0);
+    expect(overview.totalOverpaymentCreditsSen).toBe(0);
+    expect(computeRolloverCandidates(overview.statements, '2026-12')).toEqual([]);
+  });
 });
+
