@@ -59,7 +59,7 @@ export function ModalSheet({
 
   const content = (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-zinc-950/40 backdrop-blur-[1px] sm:items-center sm:p-4"
+      className="sheet-backdrop fixed inset-0 z-50 flex items-end justify-center bg-black/35 sm:items-center sm:p-4"
       role="presentation"
       onClick={(event) => {
         if (event.target === event.currentTarget) {
@@ -71,7 +71,7 @@ export function ModalSheet({
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className={`flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-2xl border-x border-t border-[#E4E4E7] bg-white sm:max-h-[88dvh] sm:rounded-2xl sm:border ${maxWidthClass}`}
+        className={`sheet-panel flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-xl border-x border-t border-[#E8E8E8] bg-white shadow-xl sm:max-h-[88dvh] sm:rounded-lg sm:border ${maxWidthClass}`}
       >
         {/* Subtle mobile drag handle cue */}
         <div className="flex justify-center pt-2.5 pb-1 sm:hidden" aria-hidden="true">
@@ -79,23 +79,23 @@ export function ModalSheet({
         </div>
 
         {/* Sticky hairline header */}
-        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-[#E4E4E7] px-4 py-3 sm:px-5 sm:py-4">
+        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-[#E8E8E8] px-4 py-3 sm:px-5 sm:py-4">
           <div className="min-w-0 flex-1">
             <h2
               id={titleId}
-              className="truncate text-base font-semibold tracking-tight text-[#18181B]"
+              className="truncate text-base font-semibold tracking-tight text-[#111111]"
             >
               {title}
             </h2>
             {subtitle ? (
-              <p className="mt-0.5 truncate text-xs text-zinc-500">{subtitle}</p>
+              <p className="mt-0.5 truncate text-xs text-[#5F6368]">{subtitle}</p>
             ) : null}
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className="-mr-1.5 -mt-1 inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl text-zinc-500 transition-colors hover:bg-[#F4F4F5] hover:text-[#18181B] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#18181B]"
+            className="-mr-1.5 -mt-1 inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-md text-[#5F6368] hover:bg-[#F4F5F6] hover:text-[#111111]"
           >
             <X className="h-5 w-5" />
           </button>

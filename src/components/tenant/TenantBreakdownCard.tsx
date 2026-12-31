@@ -39,20 +39,13 @@ export function TenantBreakdownCard({
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 
   return (
-    <section className="overflow-hidden rounded-2xl border border-[#E4E4E7] bg-white">
+    <section className="overflow-hidden rounded-lg border border-[#E8E8E8] bg-white">
       {/* Header */}
-      <div className="flex items-center justify-between gap-2 px-4 py-3.5">
-        <h2 className="text-sm font-semibold tracking-tight text-[#18181B]">Itemized Breakdown</h2>
-        <span className="text-xs text-zinc-500 tabular-nums">
+      <div className="flex items-center justify-between gap-2 border-b border-[#E8E8E8] px-4 py-3.5">
+        <h2 className="text-sm font-semibold tracking-tight text-[#111111]">Itemized Breakdown</h2>
+        <span className="text-xs text-[#5F6368] tabular-nums">
           {statement.lines.length} {statement.lines.length === 1 ? 'item' : 'items'}
         </span>
-      </div>
-
-      {/* Compact WhatsApp-style monospace formula strip */}
-      <div className="border-y border-[#E4E4E7] bg-[#F4F4F5] px-4 py-3">
-        <p className="font-mono text-xs leading-relaxed break-words text-zinc-700">
-          {statement.formulaString}
-        </p>
       </div>
 
       {/* Hairline itemized rows */}
@@ -176,10 +169,10 @@ export function TenantBreakdownCard({
           </div>
         ) : null}
 
-        <div className="flex items-baseline justify-between gap-2 border-t border-[#E4E4E7] pt-2.5">
-          <span className="text-sm font-semibold text-[#18181B]">
+        <div className="flex items-baseline justify-between gap-2 border-t border-[#E8E8E8] pt-2.5">
+          <span className="text-sm font-semibold text-[#111111]">
             {statement.isHouseLead
-              ? 'House Lead Share'
+              ? 'Admin Share (Self-Settled)'
               : statement.balanceSen < 0
                 ? 'Overpayment Credit'
                 : 'Remaining Due'}

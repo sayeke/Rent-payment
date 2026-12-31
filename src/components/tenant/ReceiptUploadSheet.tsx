@@ -20,7 +20,7 @@ import type {
   Sen,
   TenantStatement,
 } from '../../../shared/types';
-import { submitTenantReceipt } from '../../lib/api';
+import { submitTenantReceipt, submitTenantReceiptById } from '../../lib/api';
 import {
   computeFileSha256,
   runClientReceiptOcr,
@@ -46,7 +46,8 @@ import { StatusPill } from '../shared/StatusPill';
 export interface ReceiptUploadSheetProps {
   open: boolean;
   onClose: () => void;
-  token: string;
+  tenantId?: string;
+  token?: string;
   cycle: BillingCycle;
   statement: TenantStatement;
   settings: HouseSettings;
@@ -182,6 +183,7 @@ function mergePreparedDuplicateCheck(
 export function ReceiptUploadSheet({
   open,
   onClose,
+  tenantId,
   token,
   cycle,
   statement,
@@ -423,7 +425,13 @@ export function ReceiptUploadSheet({
         ocrResult: scanState.summary,
       };
 
-      const response = await submitTenantReceipt(token, payload);
+      const response = tenantId
+        ? await submitTenantReceiptById(tenantId, payload)
+        : token
+          ? await submitTenantReceipt(token, payload)
+          : (() => {
+              throw new Error('Missing housemate profile for receipt submission.');
+            })();
       setSubmittedRecord(response.submission);
       setPhase('submitted');
       onSubmitted?.(response.submission);
@@ -435,7 +443,7 @@ export function ReceiptUploadSheet({
       );
       setPhase('preview');
     }
-  }, [cycle.id, declaredAmountInput, onSubmitted, scanState, tenantNote, token]);
+  }, [cycle.id, declaredAmountInput, onSubmitted, scanState, tenantId, tenantNote, token]);
 
   if (!open) return null;
 
@@ -604,7 +612,7 @@ export function ReceiptUploadSheet({
               </div>
               <div className="mt-3.5 h-1.5 w-full overflow-hidden rounded-full bg-zinc-200">
                 <div
-                  className="h-full rounded-full bg-[#18181B] transition-all duration-300"
+                  className="h-full rounded-full bg-[#111111] transition-[width] duration-300"
                   style={{ width: `${Math.max(8, Math.min(100, progress.percent))}%` }}
                 />
               </div>

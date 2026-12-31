@@ -106,55 +106,52 @@ export function HouseVisibilitySection({
                       </span>
                     ) : null}
                     {stmt.isHouseLead ? (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-[#E4E4E7] bg-[#F4F4F5] px-2 py-0.5 text-[10px] font-medium text-zinc-600">
+                      <span className="inline-flex items-center gap-1 rounded bg-[#F3F4F6] px-1.5 py-0.5 text-[11px] font-medium text-[#374151]">
                         <ShieldCheck className="h-3 w-3" />
-                        <span>House Lead</span>
+                        <span>Admin</span>
                       </span>
                     ) : null}
                   </div>
                   <StatusPill status={stmt.status} compact />
                 </div>
 
-                {/* Compact formula strip */}
-                <div className="mt-2.5 rounded-xl bg-[#F4F4F5] px-3 py-2">
-                  <p className="font-mono text-[11px] leading-relaxed break-words text-zinc-700">
-                    {stmt.formulaString}
-                  </p>
-                </div>
-
-                {/* Key figures row */}
-                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                {/* Key figures row — no duplicate formula bar */}
+                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
                   {stmt.isHouseLead ? (
-                    <div className="flex items-center gap-2 text-zinc-500">
-                      <span>House share:</span>
-                      <MoneyText sen={stmt.totalDueSen} className="font-semibold text-[#18181B]" />
+                    <div className="flex items-center gap-2 text-[#5F6368]">
+                      <span>Total</span>
+                      <MoneyText sen={stmt.totalDueSen} className="font-semibold text-[#111111]" />
                       <span>· Self-settled</span>
                     </div>
                   ) : (
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                      <span className="text-zinc-500">
+                      <span className="text-[#5F6368]">
                         Total{' '}
                         <MoneyText
                           sen={stmt.totalDueSen}
-                          className="font-medium text-[#18181B]"
+                          className="font-semibold text-[#111111]"
                         />
                       </span>
-                      <span className="text-zinc-500">
-                        Paid{' '}
-                        <MoneyText
-                          sen={stmt.confirmedPaidSen}
-                          className="font-medium text-[#047857]"
-                        />
-                      </span>
-                      <span className="text-zinc-500">
-                        {stmt.balanceSen < 0 ? 'Credit ' : 'Left '}
-                        <MoneyText
-                          sen={stmt.balanceSen < 0 ? Math.abs(stmt.balanceSen) : stmt.balanceSen}
-                          className={`font-semibold ${
-                            stmt.balanceSen <= 0 ? 'text-[#047857]' : 'text-[#18181B]'
-                          }`}
-                        />
-                      </span>
+                      {(stmt.confirmedPaidSen > 0 || stmt.balanceSen < 0) && (
+                        <>
+                          <span className="text-[#5F6368]">
+                            Paid{' '}
+                            <MoneyText
+                              sen={stmt.confirmedPaidSen}
+                              className="font-medium text-[#1F6F5C]"
+                            />
+                          </span>
+                          <span className="text-[#5F6368]">
+                            {stmt.balanceSen < 0 ? 'Credit ' : 'Left '}
+                            <MoneyText
+                              sen={stmt.balanceSen < 0 ? Math.abs(stmt.balanceSen) : stmt.balanceSen}
+                              className={`font-semibold ${
+                                stmt.balanceSen <= 0 ? 'text-[#1F6F5C]' : 'text-[#111111]'
+                              }`}
+                            />
+                          </span>
+                        </>
+                      )}
                     </div>
                   )}
                 </div>
@@ -165,14 +162,14 @@ export function HouseVisibilitySection({
                 type="button"
                 onClick={() => toggleExpand(stmt.tenantId)}
                 aria-expanded={isExpanded}
-                className="flex min-h-[44px] w-full items-center justify-between border-t border-[#E4E4E7] bg-[#FAFAFA] px-4 text-xs font-medium text-zinc-600 transition-colors hover:bg-[#F4F4F5] hover:text-[#18181B]"
+                className="flex min-h-[40px] w-full items-center justify-between border-t border-[#F1F2F3] bg-[#F9FAFB] px-4 text-xs font-medium text-[#5F6368] hover:bg-[#F4F5F6] hover:text-[#111111]"
               >
                 <span>
                   {isExpanded
                     ? 'Hide details'
-                    : `View items (${stmt.lines.length})${
+                    : `Details (${stmt.lines.length})${
                         memberSubmissions.length > 0
-                          ? ` & receipts (${memberSubmissions.length})`
+                          ? ` · ${memberSubmissions.length} receipt${memberSubmissions.length === 1 ? '' : 's'}`
                           : ''
                       }`}
                 </span>

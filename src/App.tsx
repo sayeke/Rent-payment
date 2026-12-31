@@ -7,7 +7,8 @@ import { AdminView } from './pages/AdminView';
 
 type ParsedRoute =
   | { kind: 'home' }
-  | { kind: 'tenant'; token: string }
+  | { kind: 'tenant_id'; tenantId: string }
+  | { kind: 'tenant_legacy'; token: string }
   | { kind: 'admin'; subPath: string }
   | { kind: 'not_found'; path: string };
 
@@ -23,12 +24,21 @@ function parsePathname(pathname: string): ParsedRoute {
     return { kind: 'admin', subPath };
   }
 
+  const tenantIdMatch = /^\/tenant\/([^/]+)$/.exec(normalized);
+  if (tenantIdMatch && tenantIdMatch[1]) {
+    try {
+      return { kind: 'tenant_id', tenantId: decodeURIComponent(tenantIdMatch[1]) };
+    } catch {
+      return { kind: 'tenant_id', tenantId: tenantIdMatch[1] };
+    }
+  }
+
   const tenantMatch = /^\/t\/([^/]+)$/.exec(normalized);
   if (tenantMatch && tenantMatch[1]) {
     try {
-      return { kind: 'tenant', token: decodeURIComponent(tenantMatch[1]) };
+      return { kind: 'tenant_legacy', token: decodeURIComponent(tenantMatch[1]) };
     } catch {
-      return { kind: 'tenant', token: tenantMatch[1] };
+      return { kind: 'tenant_legacy', token: tenantMatch[1] };
     }
   }
 
@@ -68,10 +78,15 @@ export default function App() {
 
   const route = useMemo(() => parsePathname(pathname), [pathname]);
 
+  useEffect(() => {
+    const label = data.settings?.houseName || 'C-20-24';
+    document.title = `${label} · Rent & Bills`;
+  }, [data.settings?.houseName]);
+
   const showErrorBanner = Boolean(data.error && data.error !== dismissedError);
 
   return (
-    <div className="min-h-dvh bg-[#FAFAFA] text-zinc-900">
+    <div className="min-h-dvh bg-[#F9FAFB] text-[#111111]">
       {showErrorBanner && data.error && (
         <div
           role="alert"
@@ -108,7 +123,13 @@ export default function App() {
 
       {route.kind === 'home' && <HouseHomeView data={data} onNavigate={navigate} />}
 
-      {route.kind === 'tenant' && <TenantView token={route.token} data={data} />}
+      {route.kind === 'tenant_id' && (
+        <TenantView tenantId={route.tenantId} data={data} onNavigate={navigate} />
+      )}
+
+      {route.kind === 'tenant_legacy' && (
+        <TenantView legacyToken={route.token} data={data} onNavigate={navigate} />
+      )}
 
       {route.kind === 'admin' && (
         <AdminView data={data} subPath={route.subPath} onNavigate={navigate} />
@@ -116,16 +137,16 @@ export default function App() {
 
       {route.kind === 'not_found' && (
         <main className="mx-auto flex min-h-dvh max-w-md flex-col items-center justify-center px-6 text-center">
-          <div className="w-full rounded-2xl border border-zinc-200 bg-white p-8">
-            <p className="text-xs font-medium uppercase tracking-wider text-zinc-400">404</p>
-            <h1 className="mt-2 text-lg font-semibold text-zinc-900">Page not found</h1>
-            <p className="mt-1.5 text-sm text-zinc-500">
-              The link you opened does not match a house page or personal tenant link.
+          <div className="w-full rounded-lg border border-[#E8E8E8] bg-white p-8">
+            <p className="text-xs font-medium text-[#5F6368]">404</p>
+            <h1 className="mt-2 text-lg font-semibold text-[#111111]">Page not found</h1>
+            <p className="mt-1.5 text-sm text-[#5F6368]">
+              This link does not match a house page or housemate view.
             </p>
             <button
               type="button"
               onClick={() => navigate('/', true)}
-              className="mt-6 inline-flex min-h-[44px] w-full items-center justify-center rounded-xl bg-zinc-900 px-4 py-2.5 text-sm font-medium text-white hover:bg-zinc-800"
+              className="mt-6 inline-flex min-h-[42px] w-full items-center justify-center rounded-md bg-[#111111] px-4 py-2 text-sm font-medium text-white hover:bg-[#27272A]"
             >
               Back to House Overview
             </button>

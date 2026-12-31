@@ -19,6 +19,7 @@ import type {
   MoveOutDeductionItem,
   MoveOutSettlementResult,
   PaymentSubmission,
+  RecordDepositBuyInRequest,
   RecordManualPaymentRequest,
   RejectPaymentRequest,
   RoundingMode,
@@ -326,6 +327,33 @@ export function bootstrapHouseOverview(): Promise<HouseOverviewResponse> {
   return apiJson<HouseOverviewResponse>('/api/house/overview');
 }
 
+export function fetchHousePaymentInfo(): Promise<HouseSettings> {
+  return apiJson<HouseSettings>('/api/house/payment-info');
+}
+
+export function resolveTenantPortalById(
+  tenantId: string,
+  cycleId?: string,
+): Promise<TenantPortalResolveResponse> {
+  const query = cycleId ? `?cycleId=${encodeURIComponent(cycleId)}` : '';
+  return apiJson<TenantPortalResolveResponse>(
+    `/api/tenants/${encodeURIComponent(tenantId)}/portal${query}`,
+  );
+}
+
+export function submitTenantReceiptById(
+  tenantId: string,
+  payload: CreateSubmissionRequest,
+): Promise<{ submission: PaymentSubmission }> {
+  return apiJson<{ submission: PaymentSubmission }>(
+    `/api/tenants/${encodeURIComponent(tenantId)}/submissions`,
+    {
+      method: 'POST',
+      body: payload,
+    },
+  );
+}
+
 export function resolveTenantPortal(
   token: string,
   cycleId?: string,
@@ -520,6 +548,20 @@ export function updateCycle(cycleId: CycleId, patch: UpdateCycleRequest): Promis
   });
 }
 
+export function deleteCycle(
+  cycleId: CycleId,
+  opts?: { removeCarryOvers?: boolean },
+): Promise<{ ok: true; deletedCycleId: CycleId; deletedCount: number }> {
+  const query = opts?.removeCarryOvers ? '?removeCarryOvers=true' : '';
+  return apiJson<{ ok: true; deletedCycleId: CycleId; deletedCount: number }>(
+    `/api/admin/cycles/${encodeURIComponent(cycleId)}${query}`,
+    {
+      method: 'DELETE',
+      asAdmin: true,
+    },
+  );
+}
+
 export function applyRollover(
   payload: ApplyRolloverRequest,
 ): Promise<{ createdBillIds: string[] }> {
@@ -646,6 +688,16 @@ export function recordDepositTransaction(
   payload: RecordDepositTransactionRequest,
 ): Promise<DepositTransaction> {
   return apiJson<DepositTransaction>('/api/admin/deposits', {
+    method: 'POST',
+    body: payload,
+    asAdmin: true,
+  });
+}
+
+export function recordDepositBuyIn(
+  payload: RecordDepositBuyInRequest,
+): Promise<{ transactions: DepositTransaction[] }> {
+  return apiJson<{ transactions: DepositTransaction[] }>('/api/admin/deposits/buy-in', {
     method: 'POST',
     body: payload,
     asAdmin: true,

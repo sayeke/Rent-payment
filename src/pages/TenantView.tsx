@@ -22,11 +22,12 @@ import type {
   PaymentSubmission,
   Tenant,
 } from '../../shared/types';
-import { resolveTenantPortal } from '../lib/api';
+import { resolveTenantPortal, resolveTenantPortalById } from '../lib/api';
 import type { HouseDataState } from '../lib/useHouseData';
 import { FileViewerModal } from '../components/shared/FileViewerModal';
 import { MoneyText } from '../components/shared/MoneyText';
 import { StatusPill } from '../components/shared/StatusPill';
+import { findTenantByIdOrSlug, getTenantSlug } from '../components/shared/tenantSlug';
 import { DuitNowPaySheet } from '../components/tenant/DuitNowPaySheet';
 import { HouseVisibilitySection } from '../components/tenant/HouseVisibilitySection';
 import { ReceiptUploadSheet } from '../components/tenant/ReceiptUploadSheet';
@@ -54,11 +55,13 @@ interface PortalResolvedState {
 }
 
 export interface TenantViewProps {
-  token: string;
+  tenantId?: string;
+  legacyToken?: string;
   data: HouseDataState;
+  onNavigate?: (path: string) => void;
 }
 
-export function TenantView({ token, data }: TenantViewProps): ReactElement {
+export function TenantView({ tenantId, legacyToken, data, onNavigate }: TenantViewProps): ReactElement {
   const [resolving, setResolving] = useState(true);
   const [resolveError, setResolveError] = useState<string | null>(null);
   const [resolveTick, setResolveTick] = useState(0);
@@ -74,7 +77,16 @@ export function TenantView({ token, data }: TenantViewProps): ReactElement {
   const [optimisticSubmissions, setOptimisticSubmissions] = useState<PaymentSubmission[]>([]);
   const lastLiveSyncKeyRef = useRef<string>('');
 
-  // Resolve tenant identity + authenticated payout instructions & submission metadata via personal token
+  const activePortalKey = tenantId ? `id:${tenantId}` : `tok:${legacyToken || ''}`;
+  const activeRouteNavigate = useCallback(
+    (path: string) => {
+      if (onNavigate) onNavigate(path);
+      else navigateSpa(path);
+    },
+    [onNavigate],
+  );
+
+  // Resolve tenant identity + house payout instructions & submission metadata
   useEffect(() => {
     let cancelled = false;
 
@@ -84,7 +96,13 @@ export function TenantView({ token, data }: TenantViewProps): ReactElement {
     setOptimisticSubmissions([]);
     lastLiveSyncKeyRef.current = '';
 
-    resolveTenantPortal(token)
+    const request = tenantId
+      ? resolveTenantPortalById(tenantId)
+      : legacyToken
+        ? resolveTenantPortal(legacyToken)
+        : Promise.reject(new Error('Housemate not found.'));
+
+    request
       .then((res) => {
         if (cancelled) return;
         setPortal(res);
@@ -96,7 +114,7 @@ export function TenantView({ token, data }: TenantViewProps): ReactElement {
         const msg =
           err instanceof Error && err.message
             ? err.message
-            : 'This personal link is invalid or has been replaced.';
+            : 'Could not open this housemate page. Go back to the house overview and try again.';
         setResolveError(msg);
         setResolving(false);
       });
@@ -104,9 +122,9 @@ export function TenantView({ token, data }: TenantViewProps): ReactElement {
     return () => {
       cancelled = true;
     };
-  }, [token, resolveTick]);
+  }, [activePortalKey, tenantId, legacyToken, resolveTick]);
 
-  // Silently refresh authenticated portal metadata whenever public settings or submissions update in real time
+  // Silently refresh portal metadata whenever public settings or submissions update in real time
   const livePrivateRefreshKey = useMemo(() => {
     const settingsVer = data.settings?.updatedAt ?? '';
     const subsSig = data.submissions
@@ -125,20 +143,39 @@ export function TenantView({ token, data }: TenantViewProps): ReactElement {
     lastLiveSyncKeyRef.current = livePrivateRefreshKey;
 
     let cancelled = false;
-    resolveTenantPortal(token)
+    const request = tenantId
+      ? resolveTenantPortalById(tenantId)
+      : legacyToken
+        ? resolveTenantPortal(legacyToken)
+        : null;
+    if (!request) return;
+
+    request
       .then((res) => {
         if (!cancelled) {
           setPortal(res);
         }
       })
       .catch(() => {
-        // Keep last good authenticated portal snapshot on transient refresh failure.
+        // Keep last good portal snapshot on transient refresh failure.
       });
 
     return () => {
       cancelled = true;
     };
-  }, [livePrivateRefreshKey, portal, resolving, token]);
+  }, [livePrivateRefreshKey, portal, resolving, tenantId, legacyToken]);
+
+  const fallbackTenant = useMemo(() => {
+    if (!tenantId) return null;
+    return findTenantByIdOrSlug(data.tenants, tenantId);
+  }, [data.tenants, tenantId]);
+
+  const tenant: Tenant | null = useMemo(() => {
+    if (portal) {
+      return data.tenants.find((t) => t.id === portal.tenant.id) ?? portal.tenant;
+    }
+    return fallbackTenant;
+  }, [data.tenants, fallbackTenant, portal]);
 
   // Merge live public settings with authenticated private payout instructions from portal.house
   const settings: HouseSettings | null = useMemo(() => {
@@ -157,11 +194,6 @@ export function TenantView({ token, data }: TenantViewProps): ReactElement {
       hasDuitNowQr: data.settings.hasDuitNowQr ?? portal.house.hasDuitNowQr,
     };
   }, [data.settings, portal?.house]);
-
-  const tenant: Tenant | null = useMemo(() => {
-    if (!portal) return null;
-    return data.tenants.find((t) => t.id === portal.tenant.id) ?? portal.tenant;
-  }, [data.tenants, portal]);
 
   const sortedCycles = useMemo(
     () => [...data.cycles].sort((a, b) => b.id.localeCompare(a.id)),
@@ -311,39 +343,35 @@ export function TenantView({ token, data }: TenantViewProps): ReactElement {
     setOptimisticSubmissions((prev) => [submission, ...prev.filter((s) => s.id !== submission.id)]);
   }, []);
 
-  // Loading state while validating personal token
-  if (resolving) {
+  // Loading state while opening housemate view (only when we don't already have live tenant data)
+  if (resolving && !tenant) {
     return (
-      <div className="flex min-h-dvh flex-col items-center justify-center bg-[#FAFAFA] px-4 text-center">
-        <Loader2 className="h-6 w-6 animate-spin text-[#18181B]" />
-        <p className="mt-3 text-sm font-medium text-[#18181B]">Opening your ledger…</p>
-        <p className="mt-1 text-xs text-zinc-500">Verifying your personal link</p>
+      <div className="flex min-h-dvh flex-col items-center justify-center bg-[#F9FAFB] px-4 text-center">
+        <Loader2 className="h-6 w-6 animate-spin text-[#111111]" />
+        <p className="mt-3 text-sm font-medium text-[#111111]">Loading ledger…</p>
       </div>
     );
   }
 
-  // Invalid or revoked token screen
-  if (resolveError || !tenant || !settings) {
+  // Unavailable screen (only when neither portal API nor live Firestore snapshot resolved this housemate)
+  if (!tenant || !settings) {
     return (
-      <div className="flex min-h-dvh items-center justify-center bg-[#FAFAFA] px-4 py-10">
-        <div className="w-full max-w-md rounded-2xl border border-[#E4E4E7] bg-white p-6 text-center">
-          <span className="mx-auto inline-flex h-11 w-11 items-center justify-center rounded-full border border-[#FECDD3] bg-[#FFF1F2] text-[#BE123C]">
+      <div className="flex min-h-dvh items-center justify-center bg-[#F9FAFB] px-4 py-10">
+        <div className="w-full max-w-md rounded-lg border border-[#E8E8E8] bg-white p-6 text-center">
+          <span className="mx-auto inline-flex h-11 w-11 items-center justify-center rounded-full bg-[#FEE2E2] text-[#991B1B]">
             <AlertCircle className="h-5 w-5" />
           </span>
-          <h1 className="mt-4 text-base font-semibold tracking-tight text-[#18181B]">
-            Personal link unavailable
+          <h1 className="mt-4 text-base font-semibold tracking-tight text-[#111111]">
+            Housemate page unavailable
           </h1>
-          <p className="mt-1.5 text-sm text-zinc-600">
-            {resolveError || 'This link may have expired or been replaced by your house admin.'}
-          </p>
-          <p className="mt-2 text-xs text-zinc-500">
-            Ask your house admin for your latest personal link, or view the shared house overview.
+          <p className="mt-1.5 text-sm text-[#5F6368]">
+            {resolveError || 'Could not find this housemate profile.'}
           </p>
           <div className="mt-5 flex flex-col gap-2 sm:flex-row">
             <button
               type="button"
-              onClick={() => navigateSpa('/')}
-              className="inline-flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-xl bg-[#18181B] px-4 text-sm font-medium text-white hover:bg-zinc-800"
+              onClick={() => activeRouteNavigate('/')}
+              className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-2 rounded-md bg-[#111111] px-4 text-sm font-medium text-white hover:bg-[#27272A]"
             >
               <Home className="h-4 w-4" />
               <span>House Overview</span>
@@ -351,7 +379,7 @@ export function TenantView({ token, data }: TenantViewProps): ReactElement {
             <button
               type="button"
               onClick={() => setResolveTick((n) => n + 1)}
-              className="inline-flex min-h-[46px] items-center justify-center gap-1.5 rounded-xl border border-[#E4E4E7] bg-white px-4 text-sm font-medium text-[#18181B] hover:bg-[#F4F4F5]"
+              className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-md border border-[#D1D5DB] bg-white px-4 text-sm font-medium text-[#111111] hover:bg-[#F4F5F6]"
             >
               <RefreshCw className="h-4 w-4" />
               <span>Retry</span>
@@ -363,34 +391,61 @@ export function TenantView({ token, data }: TenantViewProps): ReactElement {
   }
 
   return (
-    <div className="min-h-dvh bg-[#FAFAFA] text-[#18181B]">
+    <div className="min-h-dvh bg-[#F9FAFB] text-[#111111]">
       {/* Sticky Compact Top Bar */}
-      <header className="sticky top-0 z-30 border-b border-[#E4E4E7] bg-white/95 backdrop-blur-sm">
+      <header className="sticky top-0 z-30 border-b border-[#E8E8E8] bg-white">
         <div className="mx-auto flex max-w-xl items-center justify-between gap-2 px-4 py-2.5">
-          {/* Left: Subtle back to public house overview + house name */}
+          {/* Left: Back to house overview + housemate switcher */}
           <div className="flex min-w-0 items-center gap-2">
             <a
               href="/"
               onClick={(event) => {
                 event.preventDefault();
-                navigateSpa('/');
+                activeRouteNavigate('/');
               }}
-              aria-label="House overview"
-              className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border border-[#E4E4E7] bg-[#FAFAFA] text-zinc-600 transition-colors hover:bg-[#F4F4F5] hover:text-[#18181B]"
+              aria-label="Back to house overview"
+              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-[#E8E8E8] bg-[#F9FAFB] text-[#5F6368] hover:bg-[#F4F5F6] hover:text-[#111111]"
             >
               <ArrowLeft className="h-4 w-4" />
             </a>
             <div className="min-w-0">
-              <p className="truncate text-sm font-semibold tracking-tight text-[#18181B]">
-                {settings.houseName}
-              </p>
+              <p className="truncate text-xs text-[#5F6368]">{settings.houseName}</p>
               <div className="mt-0.5 flex items-center gap-1.5">
-                <span className="inline-flex items-center rounded-full border border-[#E4E4E7] bg-[#F4F4F5] px-2 py-0.5 text-[11px] font-medium text-zinc-700">
-                  {tenant.name}
-                </span>
+                {data.tenants.filter((t) => t.status === 'active').length > 1 ? (
+                  <div className="relative">
+                    <select
+                      aria-label="Switch housemate"
+                      value={tenant.id}
+                      onChange={(e) => {
+                        const target = data.tenants.find((t) => t.id === e.target.value);
+                        const slug = target
+                          ? getTenantSlug(target, data.tenants)
+                          : e.target.value;
+                        activeRouteNavigate(`/tenant/${slug}`);
+                      }}
+                      className="appearance-none bg-transparent pr-5 text-sm font-semibold tracking-tight text-[#111111] focus:outline-none"
+                    >
+                      {data.tenants
+                        .filter((t) => t.status === 'active' || t.id === tenant.id)
+                        .map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.name}
+                          </option>
+                        ))}
+                    </select>
+                    <ChevronDown
+                      className="pointer-events-none absolute top-1/2 right-0 h-3.5 w-3.5 -translate-y-1/2 text-[#5F6368]"
+                      aria-hidden="true"
+                    />
+                  </div>
+                ) : (
+                  <span className="truncate text-sm font-semibold text-[#111111]">
+                    {tenant.name}
+                  </span>
+                )}
                 {tenant.roomLabel ? (
-                  <span className="hidden truncate text-[11px] text-zinc-500 sm:inline">
-                    {tenant.roomLabel}
+                  <span className="hidden truncate text-xs text-[#5F6368] sm:inline">
+                    · {tenant.roomLabel}
                   </span>
                 ) : null}
               </div>
@@ -698,7 +753,7 @@ export function TenantView({ token, data }: TenantViewProps): ReactElement {
         open={paySheetOpen}
         onClose={() => setPaySheetOpen(false)}
         settings={settings}
-        tenantToken={token}
+        tenantToken={legacyToken}
         amountSen={
           tenantStatement && tenantStatement.balanceSen > 0 ? tenantStatement.balanceSen : null
         }
@@ -709,7 +764,8 @@ export function TenantView({ token, data }: TenantViewProps): ReactElement {
         <ReceiptUploadSheet
           open={uploadSheetOpen}
           onClose={() => setUploadSheetOpen(false)}
-          token={token}
+          tenantId={tenant.id}
+          token={legacyToken}
           cycle={activeCycle}
           statement={tenantStatement}
           settings={settings}
@@ -718,14 +774,14 @@ export function TenantView({ token, data }: TenantViewProps): ReactElement {
         />
       ) : null}
 
-      {/* Protected File Viewer Modal (Canvas PDF + Zoomable Image) */}
+      {/* File Viewer Modal (Canvas PDF + Zoomable Image) */}
       <FileViewerModal
         open={Boolean(viewerFile)}
         onClose={() => setViewerFile(null)}
         fileId={viewerFile?.fileId ?? null}
         fileName={viewerFile?.fileName}
         mimeType={viewerFile?.mimeType}
-        tenantToken={token}
+        tenantToken={legacyToken}
       />
     </div>
   );

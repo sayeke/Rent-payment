@@ -11,7 +11,7 @@ import {
   type PaymentSubmission,
   type Tenant,
 } from '../../shared/types';
-import { bootstrapHouseOverview } from './api';
+import { bootstrapHouseOverview, fetchHousePaymentInfo } from './api';
 import { db, handleFirestoreError, OperationType } from './firebase';
 
 export interface HouseDataState {
@@ -39,6 +39,14 @@ const INITIAL_STATE: HouseDataState = {
   ledgerTransactions: [],
   depositTransactions: [],
 };
+
+function normalizeHouseName(settings: HouseSettings): HouseSettings {
+  const raw = (settings.houseName || '').trim();
+  if (!raw || raw === 'House Ledger') {
+    return { ...settings, houseName: 'C-20-24' };
+  }
+  return settings;
+}
 
 function sortTenants(items: Tenant[]): Tenant[] {
   return [...items].sort((a, b) => {
@@ -88,11 +96,54 @@ function sortByTimestampDesc<T extends { createdAt?: string; submittedAt?: strin
 export function useHouseData(): HouseDataState {
   const [state, setState] = useState<HouseDataState>(INITIAL_STATE);
   const bootstrapTriggeredRef = useRef(false);
+  const paymentInfoRef = useRef<HouseSettings | null>(null);
+  const lastPaymentInfoUpdatedAtRef = useRef<string | null>(null);
 
   useEffect(() => {
     let active = true;
     const readyKeys = new Set<string>();
     const totalStreams = 8;
+
+    const refreshPaymentInfo = (settingsUpdatedAt?: string | null) => {
+      if (
+        settingsUpdatedAt &&
+        lastPaymentInfoUpdatedAtRef.current === settingsUpdatedAt &&
+        paymentInfoRef.current
+      ) {
+        return;
+      }
+      if (settingsUpdatedAt) {
+        lastPaymentInfoUpdatedAtRef.current = settingsUpdatedAt;
+      }
+      void fetchHousePaymentInfo()
+        .then((fullRaw) => {
+          if (!active) return;
+          const full = normalizeHouseName(fullRaw);
+          paymentInfoRef.current = full;
+          lastPaymentInfoUpdatedAtRef.current = full.updatedAt;
+          setState((prev) => ({
+            ...prev,
+            settings: prev.settings
+              ? {
+                  ...full,
+                  ...prev.settings,
+                  payeeName: full.payeeName,
+                  payeeAliases: full.payeeAliases,
+                  bankAccountNumber: full.bankAccountNumber,
+                  duitNowId: full.duitNowId,
+                  duitNowQrFileId: full.duitNowQrFileId,
+                  duitNowQrMimeType: full.duitNowQrMimeType,
+                  hasDuitNowQr: full.hasDuitNowQr ?? prev.settings.hasDuitNowQr,
+                }
+              : full,
+          }));
+        })
+        .catch(() => {
+          // Keep existing settings snapshot if payment-info fetch transiently fails.
+        });
+    };
+
+    refreshPaymentInfo(null);
 
     const triggerBootstrapOnce = () => {
       if (bootstrapTriggeredRef.current) return;
@@ -104,7 +155,7 @@ export function useHouseData(): HouseDataState {
             ...prev,
             loading: false,
             error: null,
-            settings: prev.settings ?? overview.house,
+            settings: prev.settings ?? normalizeHouseName(overview.house),
             tenants: prev.tenants.length > 0 ? prev.tenants : sortTenants(overview.tenants),
             fixedBills:
               prev.fixedBills.length > 0 ? prev.fixedBills : sortFixedBills(overview.fixedBills),
@@ -180,8 +231,26 @@ export function useHouseData(): HouseDataState {
             setState((prev) => ({ ...prev, settings: null }));
             triggerBootstrapOnce();
           } else {
-            const data = snap.data() as HouseSettings;
-            setState((prev) => ({ ...prev, settings: data, error: null }));
+            const data = normalizeHouseName(snap.data() as HouseSettings);
+            const merged = paymentInfoRef.current;
+            setState((prev) => ({
+              ...prev,
+              settings: merged
+                ? {
+                    ...merged,
+                    ...data,
+                    payeeName: merged.payeeName,
+                    payeeAliases: merged.payeeAliases,
+                    bankAccountNumber: merged.bankAccountNumber,
+                    duitNowId: merged.duitNowId,
+                    duitNowQrFileId: merged.duitNowQrFileId,
+                    duitNowQrMimeType: merged.duitNowQrMimeType,
+                    hasDuitNowQr: data.hasDuitNowQr ?? merged.hasDuitNowQr,
+                  }
+                : data,
+              error: null,
+            }));
+            refreshPaymentInfo(data.updatedAt);
           }
           markReady(COLLECTIONS.SETTINGS);
         },

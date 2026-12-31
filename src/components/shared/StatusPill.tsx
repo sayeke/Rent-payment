@@ -26,108 +26,108 @@ const STATUS_STYLES: Record<StatusPillStatus, PillStyle> = {
   // Emerald — Paid / Confirmed / Credit / Match / Open
   PAID: {
     label: 'Paid',
-    container: 'bg-[#ECFDF5] text-[#047857] border-[#A7F3D0]',
-    dot: 'bg-[#047857]',
+    container: 'bg-[#DCFCE7] text-[#14532D] border-transparent',
+    dot: 'bg-[#15803D]',
   },
   OVERPAID: {
     label: 'Credit',
-    container: 'bg-[#ECFDF5] text-[#047857] border-[#A7F3D0]',
-    dot: 'bg-[#047857]',
+    container: 'bg-[#DCFCE7] text-[#14532D] border-transparent',
+    dot: 'bg-[#15803D]',
   },
   CONFIRMED_FULL: {
     label: 'Confirmed',
-    container: 'bg-[#ECFDF5] text-[#047857] border-[#A7F3D0]',
-    dot: 'bg-[#047857]',
+    container: 'bg-[#DCFCE7] text-[#14532D] border-transparent',
+    dot: 'bg-[#15803D]',
   },
   MATCH: {
     label: 'Match',
-    container: 'bg-[#ECFDF5] text-[#047857] border-[#A7F3D0]',
-    dot: 'bg-[#047857]',
+    container: 'bg-[#DCFCE7] text-[#14532D] border-transparent',
+    dot: 'bg-[#15803D]',
   },
   OPEN: {
     label: 'Open',
-    container: 'bg-[#ECFDF5] text-[#047857] border-[#A7F3D0]',
-    dot: 'bg-[#047857]',
+    container: 'bg-[#DCFCE7] text-[#14532D] border-transparent',
+    dot: 'bg-[#15803D]',
   },
 
   // Amber — Pending Review / Partial / Truncated / Carried Forward
   PENDING_REVIEW: {
     label: 'Pending Review',
-    container: 'bg-[#FFFBEB] text-[#B45309] border-[#FDE68A]',
+    container: 'bg-[#FEF3C7] text-[#92400E] border-transparent',
     dot: 'bg-[#B45309]',
   },
   PARTIAL: {
     label: 'Partial',
-    container: 'bg-[#FFFBEB] text-[#B45309] border-[#FDE68A]',
+    container: 'bg-[#FEF3C7] text-[#92400E] border-transparent',
     dot: 'bg-[#B45309]',
   },
   CONFIRMED_PARTIAL: {
     label: 'Partial Paid',
-    container: 'bg-[#FFFBEB] text-[#B45309] border-[#FDE68A]',
+    container: 'bg-[#FEF3C7] text-[#92400E] border-transparent',
     dot: 'bg-[#B45309]',
   },
   PARTIAL_TRUNCATED: {
     label: 'Partial Match',
-    container: 'bg-[#FFFBEB] text-[#B45309] border-[#FDE68A]',
+    container: 'bg-[#FEF3C7] text-[#92400E] border-transparent',
     dot: 'bg-[#B45309]',
   },
   CARRIED_FORWARD: {
     label: 'Carried Forward',
-    container: 'bg-[#FFFBEB] text-[#B45309] border-[#FDE68A]',
+    container: 'bg-[#FEF3C7] text-[#92400E] border-transparent',
     dot: 'bg-[#B45309]',
   },
 
-  // Neutral Zinc — Unpaid / Self-Settled / Closed / Not Found / Reversed
+  // Neutral — Unpaid / Self-Settled / Closed / Not Found / Reversed
   UNPAID: {
     label: 'Unpaid',
-    container: 'bg-[#F4F4F5] text-[#3F3F46] border-[#E4E4E7]',
-    dot: 'bg-[#71717A]',
+    container: 'bg-[#F3F4F6] text-[#374151] border-transparent',
+    dot: 'bg-[#6B7280]',
   },
   SELF_SETTLED: {
     label: 'Self-Settled',
-    container: 'bg-[#F4F4F5] text-[#3F3F46] border-[#E4E4E7]',
-    dot: 'bg-[#71717A]',
+    container: 'bg-[#F3F4F6] text-[#374151] border-transparent',
+    dot: 'bg-[#6B7280]',
   },
   CLOSED: {
     label: 'Closed',
-    container: 'bg-[#F4F4F5] text-[#3F3F46] border-[#E4E4E7]',
-    dot: 'bg-[#71717A]',
+    container: 'bg-[#F3F4F6] text-[#374151] border-transparent',
+    dot: 'bg-[#6B7280]',
   },
   NOT_FOUND: {
     label: 'Not Found',
-    container: 'bg-[#F4F4F5] text-[#3F3F46] border-[#E4E4E7]',
-    dot: 'bg-[#71717A]',
+    container: 'bg-[#F3F4F6] text-[#374151] border-transparent',
+    dot: 'bg-[#6B7280]',
   },
   REVERSED: {
     label: 'Reversed',
-    container: 'bg-[#F4F4F5] text-[#3F3F46] border-[#E4E4E7]',
-    dot: 'bg-[#71717A]',
+    container: 'bg-[#F3F4F6] text-[#374151] border-transparent',
+    dot: 'bg-[#6B7280]',
   },
 
   // Rose — Rejected / Mismatch
   REJECTED: {
     label: 'Rejected',
-    container: 'bg-[#FFF1F2] text-[#BE123C] border-[#FECDD3]',
-    dot: 'bg-[#BE123C]',
+    container: 'bg-[#FEE2E2] text-[#991B1B] border-transparent',
+    dot: 'bg-[#B91C1C]',
   },
   MISMATCH: {
     label: 'Mismatch',
-    container: 'bg-[#FFF1F2] text-[#BE123C] border-[#FECDD3]',
-    dot: 'bg-[#BE123C]',
+    container: 'bg-[#FEE2E2] text-[#991B1B] border-transparent',
+    dot: 'bg-[#B91C1C]',
   },
 };
 
 export function StatusPill({ status, compact }: StatusPillProps): ReactElement {
   const style = STATUS_STYLES[status] ?? {
     label: String(status).replace(/_/g, ' '),
-    container: 'bg-[#F4F4F5] text-[#3F3F46] border-[#E4E4E7]',
-    dot: 'bg-[#71717A]',
+    container: 'bg-[#F3F4F6] text-[#374151] border-transparent',
+    dot: 'bg-[#6B7280]',
   };
 
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-full border font-medium leading-none whitespace-nowrap ${
-        compact ? 'px-2 py-0.5 text-[11px]' : 'px-2.5 py-1 text-xs'
+      className={`inline-flex flex-none items-center gap-1.5 rounded-full border font-medium leading-none whitespace-nowrap ${
+        compact ? 'px-2 py-1 text-[11px]' : 'px-2.5 py-1 text-xs'
       } ${style.container}`}
     >
       <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${style.dot}`} aria-hidden="true" />

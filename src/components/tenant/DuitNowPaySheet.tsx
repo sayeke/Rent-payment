@@ -60,7 +60,7 @@ function CopyDetailRow({
         {isCopied ? (
           <>
             <Check className="h-3.5 w-3.5" />
-            <span>Copied ✓</span>
+            <span>Copied</span>
           </>
         ) : (
           <>
@@ -97,7 +97,7 @@ export function DuitNowPaySheet({
   const [qrSaved, setQrSaved] = useState(false);
   const [qrError, setQrError] = useState<string | null>(null);
 
-  const canFetchProtectedQr = Boolean(settings.duitNowQrFileId && (asAdmin || tenantToken));
+  const canFetchProtectedQr = Boolean(settings.duitNowQrFileId);
   const hasPrivatePayoutDetails = Boolean(
     settings.payeeName?.trim() ||
       settings.bankAccountNumber?.trim() ||
@@ -173,7 +173,7 @@ export function DuitNowPaySheet({
 
     try {
       const ext = getExtensionFromMime(qrMimeType || settings.duitNowQrMimeType);
-      const safeHouse = (settings.houseName || 'HouseLedger')
+      const safeHouse = (settings.houseName || 'C-20-24')
         .replace(/[^a-zA-Z0-9]+/g, '-')
         .replace(/^-|-$/g, '');
       const filename = `DuitNow-QR-${safeHouse || 'House'}.${ext}`;
@@ -236,7 +236,7 @@ export function DuitNowPaySheet({
               {copiedKey === 'amount' ? (
                 <>
                   <Check className="h-3.5 w-3.5" />
-                  <span>Copied ✓</span>
+                  <span>Copied</span>
                 </>
               ) : (
                 <>
@@ -248,47 +248,47 @@ export function DuitNowPaySheet({
           </div>
         ) : null}
 
-        {/* Public unauthenticated notice when private payout coordinates are withheld */}
+        {/* Public summary when no payout details have been configured yet */}
         {!hasPrivatePayoutDetails ? (
           <div className="space-y-3">
-            <div className="rounded-2xl border border-[#E4E4E7] bg-[#FAFAFA] p-4">
+            <div className="rounded-lg border border-[#E8E8E8] bg-[#F9FAFB] p-4">
               <div className="flex items-start gap-3">
-                <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#E4E4E7] bg-white text-zinc-600">
+                <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-[#E8E8E8] bg-white text-[#5F6368]">
                   <Lock className="h-4 w-4" />
                 </span>
                 <div className="min-w-0 space-y-1">
-                  <p className="text-sm font-semibold text-[#18181B]">
-                    Open your personal tenant link to pay
+                  <p className="text-sm font-semibold text-[#111111]">
+                    Payment details not configured yet
                   </p>
-                  <p className="text-xs leading-relaxed text-zinc-600">
-                    For privacy, the house DuitNow QR code and full bank account details are only
-                    shown inside your personal tenant link.
+                  <p className="text-xs leading-relaxed text-[#5F6368]">
+                    Ask the house admin to add bank transfer details or upload a DuitNow QR code in
+                    Admin Settings.
                   </p>
                 </div>
               </div>
             </div>
 
-            <div className="overflow-hidden rounded-2xl border border-[#E4E4E7] bg-white">
-              <div className="border-b border-[#E4E4E7] bg-[#FAFAFA] px-3.5 py-2">
-                <p className="text-xs font-semibold text-[#18181B]">House Bank Summary</p>
+            <div className="overflow-hidden rounded-lg border border-[#E8E8E8] bg-white">
+              <div className="border-b border-[#E8E8E8] bg-[#F9FAFB] px-3.5 py-2">
+                <p className="text-xs font-semibold text-[#111111]">House Bank Summary</p>
               </div>
-              <div className="divide-y divide-[#E4E4E7] px-3.5 text-xs">
+              <div className="divide-y divide-[#F1F2F3] px-3.5 text-xs">
                 <div className="flex items-center justify-between py-2.5">
-                  <span className="text-zinc-500">Bank</span>
-                  <span className="font-medium text-[#18181B]">{settings.bankName || '—'}</span>
+                  <span className="text-[#5F6368]">Bank</span>
+                  <span className="font-medium text-[#111111]">{settings.bankName || '—'}</span>
                 </div>
                 {settings.bankAccountLast4?.trim() ? (
                   <div className="flex items-center justify-between py-2.5">
-                    <span className="text-zinc-500">Account ending</span>
-                    <span className="font-mono font-medium text-[#18181B]">
+                    <span className="text-[#5F6368]">Account ending</span>
+                    <span className="font-medium text-[#111111] tabular-money">
                       •••• {settings.bankAccountLast4.trim()}
                     </span>
                   </div>
                 ) : null}
                 <div className="flex items-center justify-between py-2.5">
-                  <span className="text-zinc-500">DuitNow QR</span>
-                  <span className="font-medium text-[#18181B]">
-                    {settings.hasDuitNowQr ? 'Available on personal link' : 'Not uploaded yet'}
+                  <span className="text-[#5F6368]">DuitNow QR</span>
+                  <span className="font-medium text-[#111111]">
+                    {settings.hasDuitNowQr ? 'Loading…' : 'Not uploaded yet'}
                   </span>
                 </div>
               </div>
@@ -340,7 +340,7 @@ export function DuitNowPaySheet({
                       ) : qrSaved ? (
                         <>
                           <Check className="h-4 w-4" />
-                          <span>QR Saved ✓</span>
+                          <span>QR Saved</span>
                         </>
                       ) : (
                         <>

@@ -146,17 +146,10 @@ export function TenantHistoryTab({
 
             {/* Expanded Details */}
             {isOpen ? (
-              <div className="border-t border-[#E4E4E7]">
-                {/* Formula strip */}
-                <div className="border-b border-[#E4E4E7] bg-[#F4F4F5] px-4 py-2.5">
-                  <p className="font-mono text-xs leading-relaxed break-words text-zinc-700">
-                    {statement.formulaString}
-                  </p>
-                </div>
-
+              <div className="border-t border-[#E8E8E8]">
                 {/* Itemized lines */}
                 <div className="px-4 py-3.5">
-                  <p className="text-[11px] font-semibold tracking-wide text-zinc-500 uppercase">
+                  <p className="text-[11px] font-semibold tracking-wide text-[#5F6368] uppercase">
                     Breakdown
                   </p>
                   {statement.lines.length === 0 ? (
@@ -240,7 +233,7 @@ export function TenantHistoryTab({
                   {cycleSubmissions.length === 0 ? (
                     <p className="mt-1.5 text-xs text-zinc-500">
                       {statement.isHouseLead
-                        ? 'Self-settled house lead month.'
+                        ? 'Self-settled admin month.'
                         : 'No receipts uploaded for this month.'}
                     </p>
                   ) : (

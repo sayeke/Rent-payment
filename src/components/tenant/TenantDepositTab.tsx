@@ -1,6 +1,7 @@
 import { useMemo, type ReactElement } from 'react';
 import { Key, ShieldCheck, Users, Vault } from 'lucide-react';
-import type { DepositTransaction, HouseSettings, Tenant } from '../../../shared/types';
+import { formatCompactRm } from '../../../shared/money';
+import type { DepositTransaction, HouseSettings, Sen, Tenant } from '../../../shared/types';
 import { MoneyText } from '../shared/MoneyText';
 import { formatShortDate, getDepositTransactionTypeLabel } from './tenantHelpers';
 
@@ -24,6 +25,23 @@ export function TenantDepositTab({
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
     [depositTransactions, tenant.id],
   );
+
+  const payoutByTenantId = useMemo(() => {
+    const map: Record<string, { totalCreditSen: Sen; latest: DepositTransaction }> = {};
+    const sorted = [...depositTransactions].sort((a, b) =>
+      b.createdAt.localeCompare(a.createdAt),
+    );
+    for (const tx of sorted) {
+      if (tx.payoutCreditSen && tx.payoutCreditSen > 0) {
+        if (!map[tx.tenantId]) {
+          map[tx.tenantId] = { totalCreditSen: tx.payoutCreditSen, latest: tx };
+        } else {
+          map[tx.tenantId].totalCreditSen += tx.payoutCreditSen;
+        }
+      }
+    }
+    return map;
+  }, [depositTransactions]);
 
   const visibleHouseTenants = useMemo(() => {
     return [...tenants]
@@ -113,11 +131,19 @@ export function TenantDepositTab({
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="text-sm font-medium text-[#18181B]">{tx.label}</span>
-                      <span className="rounded-full border border-[#E4E4E7] bg-[#F4F4F5] px-2 py-0.5 text-[10px] font-medium text-zinc-600">
+                      <span className="rounded bg-[#F3F4F6] px-1.5 py-0.5 text-[11px] font-medium text-[#374151]">
                         {getDepositTransactionTypeLabel(tx.type)}
                       </span>
                     </div>
-                    <p className="mt-0.5 text-xs text-zinc-500">
+                    {tx.payoutCreditSen && tx.payoutCreditSen > 0 && (
+                      <p className="mt-0.5 text-xs font-medium text-[#1F6F5C] tabular-money">
+                        Gets +<MoneyText sen={tx.payoutCreditSen} />
+                        {tx.sourceDepositTotalSen && tx.splitCount
+                          ? ` (${formatCompactRm(tx.sourceDepositTotalSen)} ÷ ${tx.splitCount}${tx.sourceTenantName ? ` from ${tx.sourceTenantName}` : ''})`
+                          : ''}
+                      </p>
+                    )}
+                    <p className="mt-0.5 text-xs text-[#5F6368]">
                       {formatShortDate(tx.createdAt)}
                       {tx.note ? ` · ${tx.note}` : ''}
                     </p>
@@ -151,29 +177,40 @@ export function TenantDepositTab({
         <ul className="divide-y divide-[#E4E4E7]">
           {visibleHouseTenants.map((member) => {
             const isMe = member.id === tenant.id;
+            const payout = payoutByTenantId[member.id];
             return (
               <li
                 key={member.id}
-                className="flex items-center justify-between gap-3 px-4 py-3 text-sm"
+                className="flex items-start justify-between gap-3 px-4 py-3 text-sm"
               >
-                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                  <span className="truncate font-medium text-[#18181B]">{member.name}</span>
-                  {isMe ? (
-                    <span className="rounded-full border border-[#E4E4E7] bg-[#F4F4F5] px-2 py-0.5 text-[10px] font-semibold text-zinc-700">
-                      You
-                    </span>
-                  ) : null}
-                  {member.isHouseLead ? (
-                    <span className="inline-flex items-center gap-1 rounded-full border border-[#E4E4E7] bg-[#F4F4F5] px-2 py-0.5 text-[10px] font-medium text-zinc-600">
-                      <ShieldCheck className="h-3 w-3" />
-                      <span>House Lead</span>
-                    </span>
-                  ) : null}
+                <div className="min-w-0">
+                  <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                    <span className="truncate font-medium text-[#111111]">{member.name}</span>
+                    {isMe ? (
+                      <span className="rounded bg-[#F3F4F6] px-1.5 py-0.5 text-[11px] font-semibold text-[#374151]">
+                        You
+                      </span>
+                    ) : null}
+                    {member.isHouseLead ? (
+                      <span className="inline-flex items-center gap-1 rounded bg-[#F3F4F6] px-1.5 py-0.5 text-[11px] font-medium text-[#374151]">
+                        <ShieldCheck className="h-3 w-3" />
+                        <span>Admin</span>
+                      </span>
+                    ) : null}
+                  </div>
+                  {payout && (
+                    <p className="mt-0.5 text-xs font-medium text-[#1F6F5C] tabular-money">
+                      Gets +<MoneyText sen={payout.totalCreditSen} />
+                      {payout.latest.sourceDepositTotalSen && payout.latest.splitCount
+                        ? ` (${formatCompactRm(payout.latest.sourceDepositTotalSen)} ÷ ${payout.latest.splitCount}${payout.latest.sourceTenantName ? ` from ${payout.latest.sourceTenantName}` : ''})`
+                        : ''}
+                    </p>
+                  )}
                 </div>
                 <MoneyText
                   sen={member.depositBalanceSen}
                   className={`shrink-0 font-semibold ${
-                    member.depositBalanceSen > 0 ? 'text-[#18181B]' : 'text-zinc-400'
+                    member.depositBalanceSen > 0 ? 'text-[#111111]' : 'text-[#9CA3AF]'
                   }`}
                 />
               </li>

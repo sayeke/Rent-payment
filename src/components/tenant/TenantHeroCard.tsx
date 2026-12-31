@@ -68,23 +68,21 @@ export function TenantHeroCard({
             <span>·</span>
             <span>Due {formatShortDate(cycle.dueDate)}</span>
           </div>
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#E4E4E7] bg-[#F4F4F5] px-2.5 py-1 text-xs font-medium text-[#3F3F46]">
-            <ShieldCheck className="h-3.5 w-3.5 text-zinc-600" />
-            <span>House Lead · Self-Settled</span>
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-[#F3F4F6] px-2.5 py-1 text-xs font-medium text-[#374151]">
+            <ShieldCheck className="h-3.5 w-3.5 text-[#5F6368]" />
+            <span>Admin · Self-Settled</span>
           </span>
         </div>
 
         <div className="mt-4">
-          <p className="text-xs font-medium tracking-wide text-zinc-500 uppercase">
-            Your Monthly Share
-          </p>
+          <p className="text-xs font-medium text-[#5F6368]">Your monthly share</p>
           <MoneyText
             sen={statement.totalDueSen}
             mutedPrefix
             className="mt-1 block text-4xl font-semibold tracking-tight text-[#18181B]"
           />
-          <p className="mt-2 text-xs text-zinc-500">
-            Included in shared house bill splits and settled directly as house lead — no receipt
+          <p className="mt-2 text-xs text-[#5F6368]">
+            Included in shared house bill splits and self-settled directly as admin — no receipt
             upload needed.
           </p>
         </div>
@@ -119,7 +117,7 @@ export function TenantHeroCard({
 
       {/* Hero Monetary Figure */}
       <div className="mt-4">
-        <p className="text-xs font-medium tracking-wide text-zinc-500 uppercase">{heroLabel}</p>
+        <p className="text-xs font-medium text-[#5F6368]">{heroLabel}</p>
         <div className="mt-1 flex items-baseline gap-2">
           <MoneyText
             sen={displayAmountSen}

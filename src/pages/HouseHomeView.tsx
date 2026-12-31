@@ -1,23 +1,32 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowRight,
   ChevronDown,
-  ChevronRight,
   Clock,
   FileText,
-  Home,
-  KeyRound,
   QrCode,
   Shield,
-  Sparkles,
-  Vault,
 } from 'lucide-react';
 import { computeCycleOverview } from '../../shared/calculator';
-import type { BillItem, CycleId, Sen, TenantStatement } from '../../shared/types';
+import { formatCompactRm } from '../../shared/money';
+import type {
+  BillItem,
+  CycleId,
+  DepositTransaction,
+  Sen,
+  TenantStatement,
+} from '../../shared/types';
 import type { HouseDataState } from '../lib/useHouseData';
 import { StatusPill } from '../components/shared/StatusPill';
 import { MoneyText } from '../components/shared/MoneyText';
 import { FileViewerModal } from '../components/shared/FileViewerModal';
-import { ModalSheet } from '../components/shared/ModalSheet';
+import { HouseLogo } from '../components/shared/HouseLogo';
+import { getTenantSlug } from '../components/shared/tenantSlug';
+import { DuitNowPaySheet } from '../components/tenant/DuitNowPaySheet';
+import {
+  getTenantAvatarTone,
+  getTenantInitials,
+} from '../components/shared/tenantAvatar';
 import {
   formatShortDate,
   getDefaultCycleId,
@@ -106,6 +115,24 @@ export function HouseHomeView({ data, onNavigate }: HouseHomeViewProps) {
     [depositTenants],
   );
 
+  // Latest buy-in deposit payout credit per tenant (e.g. "Gets +RM 350.00 (RM 1,050 ÷ 3 from Albar)")
+  const payoutByTenantId = useMemo(() => {
+    const map: Record<string, { totalCreditSen: Sen; latest: DepositTransaction }> = {};
+    const sorted = [...data.depositTransactions].sort((a, b) =>
+      b.createdAt.localeCompare(a.createdAt),
+    );
+    for (const tx of sorted) {
+      if (tx.payoutCreditSen && tx.payoutCreditSen > 0) {
+        if (!map[tx.tenantId]) {
+          map[tx.tenantId] = { totalCreditSen: tx.payoutCreditSen, latest: tx };
+        } else {
+          map[tx.tenantId].totalCreditSen += tx.payoutCreditSen;
+        }
+      }
+    }
+    return map;
+  }, [data.depositTransactions]);
+
   const enabledMoveInItems = useMemo(
     () => (data.settings?.moveInFeeTemplate ?? []).filter((item) => item.enabled),
     [data.settings?.moveInFeeTemplate],
@@ -152,34 +179,25 @@ export function HouseHomeView({ data, onNavigate }: HouseHomeViewProps) {
   const isInitialLoading = data.loading && !data.settings && data.cycles.length === 0;
 
   return (
-    <div className="min-h-dvh bg-[#FAFAFA]">
-      {/* Minimalistic Sticky Header */}
-      <header className="sticky top-0 z-30 border-b border-zinc-200 bg-white/90 backdrop-blur-md">
-        <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-zinc-200 bg-zinc-50 text-zinc-900">
-              <Home className="h-4 w-4" />
-            </div>
-            <div className="min-w-0">
-              <h1 className="truncate text-sm font-semibold tracking-tight text-zinc-900 sm:text-base">
-                {data.settings?.houseName || 'House Ledger'}
-              </h1>
-              {activeCycle && (
-                <p className="text-xs text-zinc-500">
-                  Due {formatShortDate(activeCycle.dueDate)}
-                </p>
-              )}
-            </div>
+    <div className="min-h-dvh bg-[#F9FAFB] text-[#111111]">
+      {/* Flat Minimal Top Bar */}
+      <header className="sticky top-0 z-30 border-b border-[#E8E8E8] bg-white">
+        <div className="mx-auto flex h-14 max-w-4xl items-center justify-between gap-3 px-4 sm:px-6">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <HouseLogo size={26} />
+            <span className="truncate text-sm font-semibold tracking-tight text-[#111111]">
+              {data.settings?.houseName || 'C-20-24'}
+            </span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-2">
             {sortedCycles.length > 0 && (
               <div className="relative">
                 <select
                   aria-label="Select billing month"
                   value={activeCycle?.id ?? ''}
                   onChange={(e) => setSelectedCycleId(e.target.value)}
-                  className="min-h-[40px] appearance-none rounded-lg border border-zinc-200 bg-white py-1.5 pl-3 pr-8 text-xs font-medium text-zinc-900 transition-colors hover:border-zinc-300 focus:border-zinc-900 focus:outline-none sm:text-sm"
+                  className="h-9 appearance-none rounded-md border border-[#D1D5DB] bg-white py-1 pl-3 pr-7 text-xs font-medium text-[#111111] hover:border-[#9CA3AF] focus:border-[#1F6F5C] focus:outline-none sm:text-[13px]"
                 >
                   {sortedCycles.map((cycle) => (
                     <option key={cycle.id} value={cycle.id}>
@@ -188,7 +206,7 @@ export function HouseHomeView({ data, onNavigate }: HouseHomeViewProps) {
                     </option>
                   ))}
                 </select>
-                <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
+                <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#5F6368]" />
               </div>
             )}
 
@@ -196,7 +214,7 @@ export function HouseHomeView({ data, onNavigate }: HouseHomeViewProps) {
               <button
                 type="button"
                 onClick={() => setPaySheetOpen(true)}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-zinc-900 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-zinc-800 sm:px-3.5 sm:text-sm"
+                className="inline-flex h-9 items-center gap-1.5 rounded-md bg-[#111111] px-3 text-xs font-medium text-white hover:bg-[#27272A] sm:text-[13px]"
               >
                 <QrCode className="h-3.5 w-3.5" />
                 <span>How to Pay</span>
@@ -206,82 +224,96 @@ export function HouseHomeView({ data, onNavigate }: HouseHomeViewProps) {
             <button
               type="button"
               onClick={() => onNavigate('/admin')}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-600 transition-colors hover:border-zinc-300 hover:bg-zinc-50 hover:text-zinc-900 sm:text-sm"
+              className="inline-flex h-9 items-center gap-1.5 rounded-md border border-[#D1D5DB] bg-white px-2.5 text-xs font-medium text-[#5F6368] hover:bg-[#F4F5F6] hover:text-[#111111] sm:px-3 sm:text-[13px]"
             >
               <Shield className="h-3.5 w-3.5" />
-              <span>Admin</span>
+              <span className="hidden sm:inline">Admin</span>
             </button>
           </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-4xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">
+      <main className="mx-auto max-w-4xl space-y-5 px-4 py-6 sm:px-6 sm:py-8">
         {isInitialLoading ? (
           <div className="space-y-4">
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              {[0, 1, 2].map((idx) => (
-                <div
-                  key={idx}
-                  className="h-24 animate-pulse rounded-xl border border-zinc-200 bg-white p-4"
-                />
-              ))}
-            </div>
-            <div className="h-44 animate-pulse rounded-xl border border-zinc-200 bg-white p-4" />
-            <div className="h-44 animate-pulse rounded-xl border border-zinc-200 bg-white p-4" />
+            <div className="h-12 w-48 animate-pulse rounded-md bg-[#ECEEF0]" />
+            <div className="h-24 animate-pulse rounded-lg border border-[#E8E8E8] bg-white" />
+            <div className="h-64 animate-pulse rounded-lg border border-[#E8E8E8] bg-white" />
           </div>
         ) : (
           <>
-            {/* 3 Calm Summary Tiles */}
-            <section aria-label="Monthly summary" className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <div className="rounded-xl border border-zinc-200 bg-white p-4">
-                <p className="text-xs font-medium text-zinc-500">Expected Collectible</p>
-                <p className="mt-1.5 text-2xl font-semibold tracking-tight text-zinc-900 tabular-money">
+            {/* Screen Title Block */}
+            <div className="flex flex-wrap items-end justify-between gap-2">
+              <div>
+                <h1 className="text-2xl font-semibold tracking-tight text-[#111111]">
+                  {activeCycle ? activeCycle.label : data.settings?.houseName || 'C-20-24'}
+                </h1>
+                <p className="mt-1 text-sm text-[#5F6368]">
+                  {activeCycle ? `Due ${formatShortDate(activeCycle.dueDate)} · ` : ''}
+                  Click your name to view your bill, QR, or upload a receipt.
+                </p>
+              </div>
+              {activeCycle && (
+                <StatusPill status={activeCycle.status === 'open' ? 'OPEN' : 'CLOSED'} />
+              )}
+            </div>
+
+            {/* Unified 3-Column KPI Strip */}
+            <section
+              aria-label="Monthly summary"
+              className="grid grid-cols-1 divide-y divide-[#E8E8E8] overflow-hidden rounded-lg border border-[#E8E8E8] bg-white sm:grid-cols-3 sm:divide-x sm:divide-y-0"
+            >
+              <div className="px-5 py-4">
+                <p className="text-xs font-medium text-[#5F6368]">Expected</p>
+                <p className="mt-1.5 text-[26px] font-semibold leading-tight tracking-tight text-[#111111] tabular-money">
                   <MoneyText sen={overview?.collectibleExpectedSen ?? 0} />
                 </p>
-                <p className="mt-1 text-xs text-zinc-500">
+                <p className="mt-1 text-xs text-[#5F6368]">
                   {overview?.totalBillableTenantCount ?? 0} billable housemate
                   {(overview?.totalBillableTenantCount ?? 0) === 1 ? '' : 's'}
                 </p>
               </div>
 
-              <div className="rounded-xl border border-zinc-200 bg-white p-4">
+              <div className="px-5 py-4">
                 <div className="flex items-center justify-between gap-2">
-                  <p className="text-xs font-medium text-zinc-500">Collected</p>
-                  <span className="text-xs font-medium text-emerald-700 tabular-money">
+                  <p className="text-xs font-medium text-[#5F6368]">Collected</p>
+                  <span className="text-xs font-medium text-[#1F6F5C] tabular-money">
                     {collectionPct}%
                   </span>
                 </div>
-                <p className="mt-1.5 text-2xl font-semibold tracking-tight text-emerald-700 tabular-money">
+                <p className="mt-1.5 text-[26px] font-semibold leading-tight tracking-tight text-[#1F6F5C] tabular-money">
                   <MoneyText sen={overview?.collectiblePaidSen ?? 0} />
                 </p>
-                <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-zinc-100">
-                  <div
-                    className="h-full rounded-full bg-emerald-600 transition-all duration-300"
-                    style={{ width: `${collectionPct}%` }}
-                  />
+                <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-[#ECEEF0]">
+                  {collectionPct > 0 && (
+                    <div
+                      className="h-full rounded-full bg-[#1F6F5C] transition-[width] duration-300"
+                      style={{ width: `${collectionPct}%` }}
+                    />
+                  )}
                 </div>
               </div>
 
-              <div className="rounded-xl border border-zinc-200 bg-white p-4">
-                <p className="text-xs font-medium text-zinc-500">Outstanding</p>
+              <div className="px-5 py-4">
+                <p className="text-xs font-medium text-[#5F6368]">Outstanding</p>
                 <p
-                  className={`mt-1.5 text-2xl font-semibold tracking-tight tabular-money ${
+                  className={`mt-1.5 text-[26px] font-semibold leading-tight tracking-tight tabular-money ${
                     (overview?.totalOutstandingSen ?? 0) > 0
-                      ? 'text-zinc-900'
-                      : 'text-emerald-700'
+                      ? 'text-[#111111]'
+                      : 'text-[#1F6F5C]'
                   }`}
                 >
                   <MoneyText sen={overview?.totalOutstandingSen ?? 0} />
                 </p>
-                <p className="mt-1 text-xs text-zinc-500">
+                <p className="mt-1 text-xs text-[#5F6368]">
                   {overview && overview.pendingReviewCount > 0 ? (
-                    <span className="inline-flex items-center gap-1 text-amber-700">
+                    <span className="inline-flex items-center gap-1 text-[#92400E]">
                       <Clock className="h-3 w-3" />
                       {overview.pendingReviewCount} receipt
                       {overview.pendingReviewCount === 1 ? '' : 's'} pending review
                     </span>
                   ) : overview && overview.totalOutstandingSen === 0 ? (
-                    'Everyone is settled for this month'
+                    'Everyone settled for this month'
                   ) : (
                     `${overview?.paidTenantCount ?? 0} of ${overview?.totalBillableTenantCount ?? 0} paid in full`
                   )}
@@ -289,10 +321,10 @@ export function HouseHomeView({ data, onNavigate }: HouseHomeViewProps) {
               </div>
             </section>
 
-            {/* Attached Utility Bill Proofs Quick Bar (if any exist for the month) */}
+            {/* Attached Utility Bill Proofs (only shown when proofs exist) */}
             {cycleBillProofs.length > 0 && (
-              <section className="flex flex-wrap items-center gap-2 rounded-xl border border-zinc-200 bg-white px-4 py-3">
-                <span className="text-xs font-medium text-zinc-500">Attached utility bills:</span>
+              <section className="flex flex-wrap items-center gap-2 rounded-lg border border-[#E8E8E8] bg-white px-4 py-3">
+                <span className="text-xs font-medium text-[#5F6368]">Utility bills:</span>
                 {cycleBillProofs.map((bill) => (
                   <button
                     key={bill.id}
@@ -304,31 +336,29 @@ export function HouseHomeView({ data, onNavigate }: HouseHomeViewProps) {
                         mimeType: bill.billProofMimeType,
                       })
                     }
-                    className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-xs font-medium text-zinc-700 transition-colors hover:border-zinc-300 hover:bg-zinc-100 hover:text-zinc-900"
+                    className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[#E8E8E8] bg-[#F9FAFB] px-2.5 text-xs font-medium text-[#111111] hover:border-[#D1D5DB] hover:bg-[#F4F5F6]"
                   >
-                    <FileText className="h-3.5 w-3.5 text-zinc-500" />
+                    <FileText className="h-3.5 w-3.5 text-[#5F6368]" />
                     <span>{bill.label}</span>
                   </button>
                 ))}
               </section>
             )}
 
-            {/* Everyone's Monthly Breakdown Cards */}
-            <section aria-label="Monthly breakdown by housemate" className="space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-sm font-semibold text-zinc-900">
-                    {activeCycle ? `${activeCycle.label} Breakdown` : 'Monthly Breakdown'}
-                  </h2>
-                  <p className="text-xs text-zinc-500">
-                    Transparent shared split across everyone in the house
-                  </p>
-                </div>
+            {/* Unified Housemates Ledger — Totals First, Itemized Details on Click */}
+            <section
+              aria-label="Monthly breakdown by housemate"
+              className="overflow-hidden rounded-lg border border-[#E8E8E8] bg-white"
+            >
+              <div className="flex items-center justify-between gap-2 border-b border-[#E8E8E8] px-5 py-3.5">
+                <h2 className="text-base font-semibold tracking-tight text-[#111111]">
+                  Housemates
+                </h2>
                 {overview && overview.statements.length > 0 && (
                   <button
                     type="button"
                     onClick={toggleExpandAll}
-                    className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-zinc-900"
+                    className="rounded-md px-2 py-1 text-xs font-medium text-[#5F6368] hover:bg-[#F4F5F6] hover:text-[#111111]"
                   >
                     {allExpanded ? 'Collapse all' : 'Expand all'}
                   </button>
@@ -336,22 +366,29 @@ export function HouseHomeView({ data, onNavigate }: HouseHomeViewProps) {
               </div>
 
               {!overview || overview.statements.length === 0 ? (
-                <div className="rounded-xl border border-zinc-200 bg-white px-6 py-12 text-center">
-                  <p className="text-sm font-medium text-zinc-900">No housemate bills yet</p>
-                  <p className="mt-1 text-xs text-zinc-500">
-                    Once the house admin adds tenants and monthly bills, everyone&apos;s itemized
-                    shares will appear here automatically.
+                <div className="px-6 py-12 text-center">
+                  <p className="text-sm font-medium text-[#111111]">No housemate bills yet</p>
+                  <p className="mt-1 text-xs text-[#5F6368]">
+                    Add housemates and monthly bills in Admin to see everyone&apos;s totals here.
                   </p>
                 </div>
               ) : (
-                <div className="space-y-3">
-                  {overview.statements.map((stmt) => (
-                    <PublicStatementCard
+                <div className="divide-y divide-[#F1F2F3]">
+                  {overview.statements.map((stmt, idx) => (
+                    <PublicStatementRow
                       key={stmt.tenantId}
                       statement={stmt}
+                      avatarIndex={idx}
                       roomLabel={tenantsById[stmt.tenantId]?.roomLabel}
                       expanded={Boolean(expandedTenants[stmt.tenantId])}
                       onToggle={() => toggleExpand(stmt.tenantId)}
+                      onOpenTenant={() => {
+                        const target = tenantsById[stmt.tenantId];
+                        const slug = target
+                          ? getTenantSlug(target, data.tenants)
+                          : stmt.tenantId;
+                        onNavigate(`/tenant/${slug}`);
+                      }}
                       onViewProof={(proof) => setViewingProof(proof)}
                     />
                   ))}
@@ -359,156 +396,132 @@ export function HouseHomeView({ data, onNavigate }: HouseHomeViewProps) {
               )}
             </section>
 
-            {/* Deposit Counter & New Tenant Move-In Rates */}
+            {/* Bottom 2-Column Equal-Height Grid: Deposit Counter & Move-In Rates */}
             <section className="grid grid-cols-1 gap-4 md:grid-cols-2">
               {/* Deposit Counter */}
-              <div className="rounded-xl border border-zinc-200 bg-white">
-                <div className="flex items-center justify-between border-b border-zinc-100 px-4 py-3.5">
-                  <div className="flex items-center gap-2">
-                    <Vault className="h-4 w-4 text-zinc-500" />
-                    <h2 className="text-sm font-semibold text-zinc-900">Deposit Counter</h2>
-                  </div>
-                  <span className="text-xs font-semibold text-zinc-900 tabular-money">
+              <div className="flex flex-col overflow-hidden rounded-lg border border-[#E8E8E8] bg-white">
+                <div className="flex items-center justify-between border-b border-[#E8E8E8] px-5 py-3.5">
+                  <h2 className="text-base font-semibold tracking-tight text-[#111111]">
+                    Deposit Counter
+                  </h2>
+                  <span className="text-sm font-semibold text-[#111111] tabular-money">
                     <MoneyText sen={totalDepositPoolSen} />
                   </span>
                 </div>
 
                 {depositTenants.length === 0 ? (
-                  <p className="px-4 py-6 text-xs text-zinc-500">No deposits recorded yet.</p>
+                  <p className="px-5 py-6 text-xs text-[#5F6368]">No deposits recorded yet.</p>
                 ) : (
-                  <ul className="divide-y divide-zinc-100">
-                    {depositTenants.map((tenant) => (
-                      <li
-                        key={tenant.id}
-                        className="flex items-center justify-between gap-3 px-4 py-3"
-                      >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span className="truncate text-sm font-medium text-zinc-900">
-                            {tenant.name}
+                  <ul className="divide-y divide-[#F1F2F3]">
+                    {depositTenants.map((tenant, idx) => {
+                      const tone = getTenantAvatarTone(tenant.name, idx);
+                      const payout = payoutByTenantId[tenant.id];
+                      return (
+                        <li
+                          key={tenant.id}
+                          className="flex items-start justify-between gap-3 px-5 py-3"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span
+                                className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold"
+                                style={{ backgroundColor: tone.bg, color: tone.text }}
+                                aria-hidden="true"
+                              >
+                                {getTenantInitials(tenant.name)}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onNavigate(`/tenant/${getTenantSlug(tenant, data.tenants)}`)
+                                }
+                                className="truncate text-sm font-medium text-[#111111] hover:text-[#1F6F5C] hover:underline"
+                              >
+                                {tenant.name}
+                              </button>
+                              {tenant.isHouseLead && (
+                                <span className="rounded bg-[#F3F4F6] px-1.5 py-0.5 text-[11px] font-medium text-[#374151]">
+                                  Admin
+                                </span>
+                              )}
+                              {tenant.status === 'moved_out' && (
+                                <span className="rounded bg-[#F3F4F6] px-1.5 py-0.5 text-[11px] font-medium text-[#5F6368]">
+                                  Moved out
+                                </span>
+                              )}
+                            </div>
+                            {payout && (
+                              <p className="mt-1 pl-8 text-xs font-medium text-[#1F6F5C] tabular-money">
+                                Gets +<MoneyText sen={payout.totalCreditSen} />
+                                {payout.latest.sourceDepositTotalSen && payout.latest.splitCount
+                                  ? ` (${formatCompactRm(payout.latest.sourceDepositTotalSen)} ÷ ${payout.latest.splitCount}${payout.latest.sourceTenantName ? ` from ${payout.latest.sourceTenantName}` : ''})`
+                                  : ''}
+                              </p>
+                            )}
+                          </div>
+                          <span className="shrink-0 pt-0.5 text-sm font-semibold text-[#111111] tabular-money">
+                            <MoneyText sen={tenant.depositBalanceSen} />
                           </span>
-                          {tenant.isHouseLead && (
-                            <span className="rounded-md bg-zinc-100 px-1.5 py-0.5 text-[11px] font-medium text-zinc-600">
-                              House Lead
-                            </span>
-                          )}
-                          {tenant.status === 'moved_out' && (
-                            <span className="rounded-md bg-zinc-100 px-1.5 py-0.5 text-[11px] font-medium text-zinc-500">
-                              Moved out
-                            </span>
-                          )}
-                        </div>
-                        <span className="text-sm font-medium text-zinc-900 tabular-money">
-                          <MoneyText sen={tenant.depositBalanceSen} />
-                        </span>
-                      </li>
-                    ))}
+                        </li>
+                      );
+                    })}
                   </ul>
                 )}
               </div>
 
               {/* New Tenant Move-In Rates */}
-              <div className="rounded-xl border border-zinc-200 bg-white">
-                <div className="flex items-center justify-between border-b border-zinc-100 px-4 py-3.5">
-                  <div className="flex items-center gap-2">
-                    <Sparkles className="h-4 w-4 text-zinc-500" />
-                    <h2 className="text-sm font-semibold text-zinc-900">
-                      New Tenant Move-In Rates
-                    </h2>
-                  </div>
-                  <span className="text-xs font-semibold text-zinc-900 tabular-money">
+              <div className="flex flex-col overflow-hidden rounded-lg border border-[#E8E8E8] bg-white">
+                <div className="flex items-center justify-between border-b border-[#E8E8E8] px-5 py-3.5">
+                  <h2 className="text-base font-semibold tracking-tight text-[#111111]">
+                    Move-In Rates
+                  </h2>
+                  <span className="text-sm font-semibold text-[#111111] tabular-money">
                     <MoneyText sen={moveInTotalSen} />
                   </span>
                 </div>
 
                 {enabledMoveInItems.length === 0 ? (
-                  <p className="px-4 py-6 text-xs text-zinc-500">
+                  <p className="px-5 py-6 text-xs text-[#5F6368]">
                     No standard move-in fees configured.
                   </p>
                 ) : (
-                  <ul className="divide-y divide-zinc-100">
+                  <ul className="divide-y divide-[#F1F2F3]">
                     {enabledMoveInItems.map((item) => (
                       <li
                         key={item.id}
-                        className="flex items-center justify-between gap-3 px-4 py-3"
+                        className="flex items-center justify-between gap-3 px-5 py-3"
                       >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span className="truncate text-sm text-zinc-800">{item.label}</span>
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span className="truncate text-sm text-[#111111]">{item.label}</span>
                           {item.creditsDeposit && (
-                            <span className="shrink-0 rounded-md border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[11px] font-medium text-emerald-700">
-                              Refundable deposit
+                            <span className="shrink-0 rounded-full bg-[#DCFCE7] px-2 py-0.5 text-[11px] font-medium text-[#14532D]">
+                              Refundable
                             </span>
                           )}
                         </div>
-                        <span className="text-sm font-medium text-zinc-900 tabular-money">
+                        <span className="shrink-0 text-sm font-medium text-[#111111] tabular-money">
                           <MoneyText sen={item.amountSen} />
                         </span>
                       </li>
                     ))}
                   </ul>
                 )}
+                <p className="mt-auto border-t border-[#F1F2F3] bg-[#F9FAFB] px-5 py-3 text-xs text-[#5F6368]">
+                  A new housemate&apos;s refundable deposit is split equally among existing deposit
+                  holders once confirmed.
+                </p>
               </div>
             </section>
-
-            {/* Calm Footer Tip */}
-            <footer className="border-t border-zinc-200/80 pt-5 pb-8 text-center">
-              <p className="text-xs text-zinc-500">
-                Have your personal link? Open it to upload your payment receipt.
-              </p>
-            </footer>
           </>
         )}
       </main>
 
       {data.settings && (
-        <ModalSheet
+        <DuitNowPaySheet
           open={paySheetOpen}
           onClose={() => setPaySheetOpen(false)}
-          title="How to Pay"
-          subtitle={data.settings.houseName || 'House Ledger'}
-          maxWidthClass="sm:max-w-md"
-        >
-          <div className="space-y-4">
-            <div className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-4 space-y-2.5 text-sm">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs text-zinc-500">Receiving Bank</span>
-                <span className="font-medium text-zinc-900">
-                  {data.settings.bankName || 'House Bank'}
-                </span>
-              </div>
-              {data.settings.bankAccountLast4 && (
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs text-zinc-500">Account Ending</span>
-                  <span className="font-mono text-xs font-medium text-zinc-900">
-                    •••• {data.settings.bankAccountLast4}
-                  </span>
-                </div>
-              )}
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs text-zinc-500">DuitNow QR</span>
-                <span className="text-xs font-medium text-zinc-700">
-                  {data.settings.hasDuitNowQr ? 'Available via personal link' : 'Bank transfer'}
-                </span>
-              </div>
-            </div>
-
-            <div className="flex items-start gap-3 rounded-xl border border-zinc-200 bg-white p-3.5 text-xs text-zinc-600 leading-relaxed">
-              <KeyRound className="mt-0.5 h-4 w-4 shrink-0 text-zinc-500" />
-              <p>
-                To protect housemate privacy, the full DuitNow QR code, bank account number, and
-                receipt upload live inside your personal tenant link. Open your personal link (or
-                ask the house admin for yours) to pay and upload your transfer receipt.
-              </p>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setPaySheetOpen(false)}
-              className="min-h-[44px] w-full rounded-xl bg-zinc-900 px-4 text-sm font-medium text-white hover:bg-zinc-800"
-            >
-              Got it
-            </button>
-          </div>
-        </ModalSheet>
+          settings={data.settings}
+        />
       )}
 
       <FileViewerModal
@@ -522,162 +535,181 @@ export function HouseHomeView({ data, onNavigate }: HouseHomeViewProps) {
   );
 }
 
-interface PublicStatementCardProps {
+interface PublicStatementRowProps {
   statement: TenantStatement;
+  avatarIndex: number;
   roomLabel?: string;
   expanded: boolean;
   onToggle: () => void;
+  onOpenTenant: () => void;
   onViewProof: (proof: ActiveBillProof) => void;
 }
 
-function PublicStatementCard({
+function PublicStatementRow({
   statement,
+  avatarIndex,
   roomLabel,
   expanded,
   onToggle,
+  onOpenTenant,
   onViewProof,
-}: PublicStatementCardProps) {
+}: PublicStatementRowProps) {
+  const tone = getTenantAvatarTone(statement.tenantName, avatarIndex);
+  const showPartialSubline =
+    !statement.isHouseLead &&
+    (statement.confirmedPaidSen > 0 || statement.balanceSen < 0);
+
   return (
-    <article className="overflow-hidden rounded-xl border border-zinc-200 bg-white">
-      <div className="p-4">
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2 min-w-0">
-            <h3 className="text-base font-semibold text-zinc-900">{statement.tenantName}</h3>
-            {roomLabel && (
-              <span className="rounded-md bg-zinc-100 px-1.5 py-0.5 text-[11px] font-medium text-zinc-600">
-                {roomLabel}
-              </span>
-            )}
-            {statement.isHouseLead && (
-              <span className="rounded-md border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 text-[11px] font-medium text-zinc-600">
-                House Lead
-              </span>
-            )}
-          </div>
-          <StatusPill status={statement.status} />
-        </div>
-
-        {/* Compact Monospace Formula Strip */}
-        <div className="mt-3 rounded-lg border border-zinc-200/80 bg-zinc-50 px-3 py-2 font-mono text-xs text-zinc-700 overflow-x-auto whitespace-nowrap ledger-scroll">
-          {statement.formulaString}
-        </div>
-
-        {/* Financial Figures Row */}
-        <div className="mt-3 flex flex-wrap items-end justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs">
-            <div>
-              <span className="text-zinc-500">Total </span>
-              <span className="font-semibold text-zinc-900 tabular-money">
-                <MoneyText sen={statement.totalDueSen} />
-              </span>
+    <div>
+      {/* Collapsed Summary Row — Zero Duplicate Formula */}
+      <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 sm:flex-nowrap">
+        {/* Left: Avatar + Clickable Name (opens tenant view) + Room/Admin meta */}
+        <div className="flex min-w-0 flex-1 items-center gap-3">
+          <span
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-semibold"
+            style={{ backgroundColor: tone.bg, color: tone.text }}
+            aria-hidden="true"
+          >
+            {getTenantInitials(statement.tenantName)}
+          </span>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={onOpenTenant}
+                className="row-link inline-flex items-center gap-1 truncate text-sm font-semibold text-[#111111] hover:text-[#1F6F5C]"
+              >
+                <span className="truncate">{statement.tenantName}</span>
+                <ArrowRight className="row-link-arrow h-3.5 w-3.5 shrink-0 opacity-40" />
+              </button>
+              {statement.isHouseLead && (
+                <span className="rounded bg-[#F3F4F6] px-1.5 py-0.5 text-[11px] font-medium text-[#374151]">
+                  Admin
+                </span>
+              )}
+              {roomLabel && (
+                <span className="text-xs text-[#5F6368]">{roomLabel}</span>
+              )}
             </div>
-
-            {!statement.isHouseLead && (
-              <>
-                <div>
-                  <span className="text-zinc-500">Confirmed paid </span>
-                  <span className="font-medium text-emerald-700 tabular-money">
-                    <MoneyText sen={statement.confirmedPaidSen} />
-                  </span>
-                </div>
-                <div>
-                  <span className="text-zinc-500">
-                    {statement.balanceSen < 0 ? 'Credit ' : 'Remaining '}
-                  </span>
-                  <span
-                    className={`font-semibold tabular-money ${
-                      statement.balanceSen > 0
-                        ? 'text-zinc-900'
-                        : statement.balanceSen < 0
-                          ? 'text-emerald-700'
-                          : 'text-emerald-700'
-                    }`}
-                  >
-                    <MoneyText sen={Math.abs(statement.balanceSen)} />
-                  </span>
-                </div>
-              </>
+            {showPartialSubline && (
+              <p className="mt-0.5 text-xs text-[#5F6368] tabular-money">
+                Paid{' '}
+                <span className="font-medium text-[#1F6F5C]">
+                  <MoneyText sen={statement.confirmedPaidSen} />
+                </span>
+                {' · '}
+                {statement.balanceSen < 0 ? 'Credit ' : 'Left '}
+                <span className="font-medium text-[#111111]">
+                  <MoneyText sen={Math.abs(statement.balanceSen)} />
+                </span>
+              </p>
             )}
-
             {statement.pendingSubmissionCount > 0 && (
-              <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700">
+              <p className="mt-0.5 inline-flex items-center gap-1 text-xs font-medium text-[#92400E]">
                 <Clock className="h-3 w-3" />
                 {statement.pendingSubmissionCount} receipt waiting review
-              </span>
+              </p>
             )}
           </div>
+        </div>
 
-          <button
-            type="button"
-            onClick={onToggle}
-            aria-expanded={expanded}
-            className="inline-flex min-h-[36px] items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-zinc-900"
-          >
-            <span>{expanded ? 'Hide details' : `Details (${statement.lines.length})`}</span>
-            {expanded ? (
-              <ChevronDown className="h-3.5 w-3.5" />
-            ) : (
-              <ChevronRight className="h-3.5 w-3.5" />
-            )}
-          </button>
+        {/* Right: Status Pill + Total + Details Toggle */}
+        <div className="flex w-full items-center justify-between gap-3 sm:w-auto sm:justify-end">
+          <StatusPill status={statement.status} compact />
+
+          <div className="flex items-center gap-3">
+            <span className="min-w-[84px] text-right text-[15px] font-semibold text-[#111111] tabular-money">
+              <MoneyText sen={statement.totalDueSen} />
+            </span>
+
+            <button
+              type="button"
+              onClick={onToggle}
+              aria-expanded={expanded}
+              className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md border border-[#E8E8E8] bg-white px-2.5 text-xs font-medium text-[#5F6368] hover:border-[#D1D5DB] hover:bg-[#F4F5F6] hover:text-[#111111]"
+            >
+              <span>{expanded ? 'Hide' : `Details (${statement.lines.length})`}</span>
+              <ChevronDown
+                className={`h-3.5 w-3.5 transition-transform duration-150 ${
+                  expanded ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+          </div>
         </div>
       </div>
 
-      {/* Expandable Itemized Breakdown */}
-      {expanded && (
-        <div className="border-t border-zinc-100 bg-zinc-50/50 px-4 py-3">
-          {statement.lines.length === 0 ? (
-            <p className="text-xs text-zinc-500">No bill lines in this cycle.</p>
-          ) : (
-            <ul className="divide-y divide-zinc-200/70">
-              {statement.lines.map((line) => (
-                <li
-                  key={`${line.billItemId}-${line.kind}`}
-                  className="flex items-center justify-between gap-3 py-2.5 first:pt-0.5 last:pb-0.5"
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-sm font-medium text-zinc-900">{line.label}</span>
-                      {line.billProofFileId && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onViewProof({
-                              fileId: line.billProofFileId!,
-                              fileName: line.billProofName ?? `${line.label} bill`,
-                              mimeType: line.billProofMimeType,
-                            })
-                          }
-                          className="inline-flex items-center gap-1 rounded-md border border-zinc-200 bg-white px-2 py-0.5 text-[11px] font-medium text-zinc-700 transition-colors hover:border-zinc-300 hover:text-zinc-900"
-                        >
-                          <FileText className="h-3 w-3 text-zinc-500" />
-                          View Bill
-                        </button>
-                      )}
-                      {line.creditsDeposit && (
-                        <span className="rounded-md bg-emerald-50 px-1.5 py-0.5 text-[11px] font-medium text-emerald-700">
-                          Credits deposit
-                        </span>
+      {/* Expandable Itemized Breakdown — Shown ONLY After Clicking Details */}
+      <div className="disclosure-grid" data-open={expanded ? 'true' : 'false'}>
+        <div className="disclosure-inner">
+          <div className="border-t border-[#F1F2F3] bg-[#F9FAFB] px-5 py-3.5 sm:pl-16">
+            {statement.lines.length === 0 ? (
+              <p className="text-xs text-[#5F6368]">No bill items in this month.</p>
+            ) : (
+              <ul className="divide-y divide-[#ECEEF0]">
+                {statement.lines.map((line) => (
+                  <li
+                    key={`${line.billItemId}-${line.kind}`}
+                    className="flex items-center justify-between gap-3 py-2 first:pt-0 last:pb-0"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm text-[#111111]">{line.label}</span>
+                        {line.billProofFileId && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onViewProof({
+                                fileId: line.billProofFileId!,
+                                fileName: line.billProofName ?? `${line.label} bill`,
+                                mimeType: line.billProofMimeType,
+                              })
+                            }
+                            className="inline-flex h-6 items-center gap-1 rounded border border-[#E8E8E8] bg-white px-2 text-[11px] font-medium text-[#5F6368] hover:border-[#D1D5DB] hover:text-[#111111]"
+                          >
+                            <FileText className="h-3 w-3" />
+                            Bill
+                          </button>
+                        )}
+                        {line.creditsDeposit && (
+                          <span className="rounded-full bg-[#DCFCE7] px-2 py-0.5 text-[11px] font-medium text-[#14532D]">
+                            Deposit
+                          </span>
+                        )}
+                      </div>
+                      {line.splitDetail && (
+                        <p className="mt-0.5 text-xs text-[#5F6368]">{line.splitDetail}</p>
                       )}
                     </div>
-                    {line.splitDetail && (
-                      <p className="mt-0.5 text-xs text-zinc-500">{line.splitDetail}</p>
-                    )}
-                  </div>
 
-                  <span
-                    className={`shrink-0 text-sm font-medium tabular-money ${
-                      line.amountSen < 0 ? 'text-emerald-700' : 'text-zinc-900'
-                    }`}
-                  >
-                    <MoneyText sen={line.amountSen} signed={line.amountSen < 0} />
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
+                    <span
+                      className={`shrink-0 text-sm font-medium tabular-money ${
+                        line.amountSen < 0 ? 'text-[#1F6F5C]' : 'text-[#111111]'
+                      }`}
+                    >
+                      <MoneyText sen={line.amountSen} signed={line.amountSen < 0} />
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            <div className="mt-3 flex items-center justify-between border-t border-[#E8E8E8] pt-2.5 text-xs">
+              <button
+                type="button"
+                onClick={onOpenTenant}
+                className="inline-flex items-center gap-1 font-medium text-[#1F6F5C] hover:underline"
+              >
+                <span>Open {statement.tenantName}&apos;s page</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+              <span className="font-semibold text-[#111111] tabular-money">
+                Total <MoneyText sen={statement.totalDueSen} />
+              </span>
+            </div>
+          </div>
         </div>
-      )}
-    </article>
+      </div>
+    </div>
   );
 }
