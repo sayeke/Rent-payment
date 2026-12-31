@@ -6,6 +6,7 @@ import {
   FileText,
   QrCode,
   Shield,
+  Upload,
 } from 'lucide-react';
 import { computeCycleOverview } from '../../shared/calculator';
 import { formatCompactRm } from '../../shared/money';
@@ -199,7 +200,7 @@ export function HouseHomeView({ data, onNavigate }: HouseHomeViewProps) {
                 className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md bg-[#111111] px-3 text-xs font-medium text-white hover:bg-[#27272A] sm:text-[13px]"
               >
                 <QrCode className="h-3.5 w-3.5 shrink-0" />
-                <span className="sm:hidden">Pay / QR</span>
+                <span className="sm:hidden">Bank / QR</span>
                 <span className="hidden sm:inline">Bank num / QR</span>
               </button>
             )}
@@ -267,7 +268,7 @@ export function HouseHomeView({ data, onNavigate }: HouseHomeViewProps) {
               </div>
               <p className="mt-1 text-xs text-[#5F6368] sm:text-sm">
                 {activeCycle ? `Due ${formatShortDate(activeCycle.dueDate)} · ` : ''}
-                Tap your name to pay or upload
+                Tap a name to view breakdown &amp; upload
               </p>
             </div>
 
@@ -458,7 +459,7 @@ export function HouseHomeView({ data, onNavigate }: HouseHomeViewProps) {
               <div className="flex flex-col overflow-hidden rounded-lg border border-[#E8E8E8] bg-white">
                 <div className="flex items-center justify-between border-b border-[#E8E8E8] px-4 py-3 sm:px-5 sm:py-3.5">
                   <h2 className="text-base font-semibold tracking-tight text-[#111111]">
-                    Deposit Counter
+                    Deposit
                   </h2>
                   <span className="text-sm font-semibold text-[#111111] tabular-money">
                     <MoneyText sen={totalDepositPoolSen} />
@@ -645,64 +646,65 @@ function PublicStatementRow({
   const showPartialSubline =
     !statement.isHouseLead &&
     (statement.confirmedPaidSen > 0 || statement.balanceSen < 0);
-  const showPayCta = !statement.isHouseLead && statement.balanceSen > 0;
+  const showUploadCta = !statement.isHouseLead && statement.balanceSen > 0;
 
   return (
     <div>
-      {/* Collapsed Summary Row — Zero Wrapping/Crowding on Mobile */}
-      <div className="px-4 py-3.5 sm:flex sm:items-center sm:justify-between sm:gap-3 sm:px-5">
-        {/* Top Row on Mobile / Left Cluster on Desktop */}
-        <div className="flex min-w-0 flex-1 items-center justify-between gap-3">
-          <button
-            type="button"
-            onClick={onOpenTenant}
-            className="flex min-w-0 flex-1 items-center gap-2.5 text-left sm:gap-3"
+      {/* Single Tappable Row — Reveals Breakdown & Upload Action */}
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={expanded}
+        className="group flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left transition-colors hover:bg-[#F9FAFB] active:bg-[#F4F5F6] sm:px-5"
+      >
+        {/* Left: Avatar + Name + Room/Admin meta */}
+        <div className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3">
+          <span
+            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-semibold sm:h-8 sm:w-8"
+            style={{ backgroundColor: tone.bg, color: tone.text }}
+            aria-hidden="true"
           >
-            <span
-              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-semibold sm:h-8 sm:w-8"
-              style={{ backgroundColor: tone.bg, color: tone.text }}
-              aria-hidden="true"
-            >
-              {getTenantInitials(statement.tenantName)}
-            </span>
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-                <span className="truncate text-[15px] font-semibold text-[#111111] sm:text-sm">
-                  {statement.tenantName}
+            {getTenantInitials(statement.tenantName)}
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+              <span className="truncate text-[15px] font-semibold text-[#111111] sm:text-sm">
+                {statement.tenantName}
+              </span>
+              {statement.isHouseLead && (
+                <span className="rounded bg-[#F3F4F6] px-1.5 py-0.5 text-[11px] font-medium text-[#374151]">
+                  Admin
                 </span>
-                {statement.isHouseLead && (
-                  <span className="rounded bg-[#F3F4F6] px-1.5 py-0.5 text-[11px] font-medium text-[#374151]">
-                    Admin
-                  </span>
-                )}
-                {roomLabel && (
-                  <span className="truncate text-xs text-[#5F6368]">{roomLabel}</span>
-                )}
-              </div>
-              {showPartialSubline && (
-                <p className="mt-0.5 text-xs text-[#5F6368] tabular-money">
-                  Paid{' '}
-                  <span className="font-medium text-[#1F6F5C]">
-                    <MoneyText sen={statement.confirmedPaidSen} />
-                  </span>
-                  {' · '}
-                  {statement.balanceSen < 0 ? 'Credit ' : 'Left '}
-                  <span className="font-medium text-[#111111]">
-                    <MoneyText sen={Math.abs(statement.balanceSen)} />
-                  </span>
-                </p>
               )}
-              {statement.pendingSubmissionCount > 0 && (
-                <p className="mt-0.5 inline-flex items-center gap-1 text-xs font-medium text-[#92400E]">
-                  <Clock className="h-3 w-3 shrink-0" />
-                  {statement.pendingSubmissionCount} receipt waiting review
-                </p>
+              {roomLabel && (
+                <span className="truncate text-xs text-[#5F6368]">{roomLabel}</span>
               )}
             </div>
-          </button>
+            {showPartialSubline && (
+              <p className="mt-0.5 text-xs text-[#5F6368] tabular-money">
+                Paid{' '}
+                <span className="font-medium text-[#1F6F5C]">
+                  <MoneyText sen={statement.confirmedPaidSen} />
+                </span>
+                {' · '}
+                {statement.balanceSen < 0 ? 'Credit ' : 'Left '}
+                <span className="font-medium text-[#111111]">
+                  <MoneyText sen={Math.abs(statement.balanceSen)} />
+                </span>
+              </p>
+            )}
+            {statement.pendingSubmissionCount > 0 && (
+              <p className="mt-0.5 inline-flex items-center gap-1 text-xs font-medium text-[#92400E]">
+                <Clock className="h-3 w-3 shrink-0" />
+                {statement.pendingSubmissionCount} receipt waiting review
+              </p>
+            )}
+          </div>
+        </div>
 
-          {/* Amount + Status Pill */}
-          <div className="flex shrink-0 flex-col items-end gap-1 sm:flex-row sm:items-center sm:gap-3">
+        {/* Right: Amount + Status Pill + Clear Expand Chevron */}
+        <div className="flex shrink-0 items-center gap-2.5 sm:gap-3">
+          <div className="flex flex-col items-end gap-1 sm:flex-row sm:items-center sm:gap-3">
             <span className="text-[15px] font-semibold text-[#111111] tabular-money sm:order-2 sm:min-w-[84px] sm:text-right">
               <MoneyText sen={statement.totalDueSen} />
             </span>
@@ -710,43 +712,24 @@ function PublicStatementRow({
               <StatusPill status={statement.status} compact />
             </div>
           </div>
-        </div>
 
-        {/* Bottom Compact Action Row on Mobile / Right Controls on Desktop */}
-        <div className="mt-2.5 flex items-center justify-between gap-2 pl-11 sm:mt-0 sm:ml-3 sm:shrink-0 sm:justify-end sm:pl-0">
-          <button
-            type="button"
-            onClick={onToggle}
-            aria-expanded={expanded}
-            className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[#E8E8E8] bg-white px-2.5 text-xs font-medium text-[#5F6368] hover:border-[#D1D5DB] hover:bg-[#F4F5F6] hover:text-[#111111]"
+          <span
+            aria-hidden="true"
+            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[#E8E8E8] bg-[#F9FAFB] text-[#5F6368] transition-colors group-hover:border-[#D1D5DB] group-hover:text-[#111111]"
           >
-            <span>{expanded ? 'Hide' : `Details (${statement.lines.length})`}</span>
             <ChevronDown
-              className={`h-3.5 w-3.5 shrink-0 transition-transform duration-150 ${
+              className={`h-4 w-4 transition-transform duration-150 ${
                 expanded ? 'rotate-180' : ''
               }`}
             />
-          </button>
-
-          <button
-            type="button"
-            onClick={onOpenTenant}
-            className={`inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2.5 text-xs font-medium transition-colors sm:hidden ${
-              showPayCta
-                ? 'bg-[#111111] text-white hover:bg-[#27272A]'
-                : 'border border-[#E8E8E8] bg-[#F9FAFB] text-[#111111] hover:bg-[#F4F5F6]'
-            }`}
-          >
-            <span>{showPayCta ? 'Pay / Upload' : 'Open'}</span>
-            <ArrowRight className="h-3.5 w-3.5 shrink-0" />
-          </button>
+          </span>
         </div>
-      </div>
+      </button>
 
-      {/* Expandable Itemized Breakdown — Shown ONLY After Clicking Details */}
+      {/* Expandable Itemized Breakdown — Shown ONLY After Tapping Row */}
       <div className="disclosure-grid" data-open={expanded ? 'true' : 'false'}>
         <div className="disclosure-inner">
-          <div className="border-t border-[#F1F2F3] bg-[#F9FAFB] px-5 py-3.5 sm:pl-16">
+          <div className="border-t border-[#F1F2F3] bg-[#F9FAFB] px-4 py-3.5 sm:px-5 sm:pl-16">
             {statement.lines.length === 0 ? (
               <p className="text-xs text-[#5F6368]">No bill items in this month.</p>
             ) : (
@@ -798,18 +781,32 @@ function PublicStatementRow({
               </ul>
             )}
 
-            <div className="mt-3 flex items-center justify-between border-t border-[#E8E8E8] pt-2.5 text-xs">
+            <div className="mt-3 flex items-center justify-between gap-3 border-t border-[#E8E8E8] pt-3">
+              <span className="text-xs font-semibold text-[#111111] tabular-money">
+                Total <MoneyText sen={statement.totalDueSen} />
+              </span>
+
               <button
                 type="button"
                 onClick={onOpenTenant}
-                className="inline-flex items-center gap-1 font-medium text-[#1F6F5C] hover:underline"
+                className={
+                  showUploadCta
+                    ? 'inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#111111] px-3.5 text-xs font-medium text-white hover:bg-[#27272A]'
+                    : 'inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#D1D5DB] bg-white px-3 text-xs font-medium text-[#111111] hover:bg-[#F4F5F6]'
+                }
               >
-                <span>Open {statement.tenantName}&apos;s page</span>
-                <ArrowRight className="h-3.5 w-3.5" />
+                {showUploadCta ? (
+                  <>
+                    <Upload className="h-3.5 w-3.5 shrink-0" />
+                    <span>Upload Receipt</span>
+                  </>
+                ) : (
+                  <>
+                    <span>{statement.isHouseLead ? 'Open Page' : 'View Receipts'}</span>
+                    <ArrowRight className="h-3.5 w-3.5 shrink-0" />
+                  </>
+                )}
               </button>
-              <span className="font-semibold text-[#111111] tabular-money">
-                Total <MoneyText sen={statement.totalDueSen} />
-              </span>
             </div>
           </div>
         </div>

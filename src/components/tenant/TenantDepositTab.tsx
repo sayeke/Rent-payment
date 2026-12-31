@@ -168,7 +168,7 @@ export function TenantDepositTab({
           <div className="flex items-center gap-2">
             <Users className="h-4 w-4 text-zinc-500" />
             <h2 className="text-sm font-semibold tracking-tight text-[#18181B]">
-              House Deposit Counter
+              House Deposit
             </h2>
           </div>
           <MoneyText sen={houseDepositTotalSen} className="text-xs font-semibold text-zinc-700" />
