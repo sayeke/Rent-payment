@@ -102,55 +102,61 @@ npm run dev:server
 
 ## Deploying to Google Cloud Run
 
-The easiest way to deploy yourself is with **Google Cloud Shell** (built into your browser — nothing to install on your computer).
+> **Starter Tier Note:** Project `local-flames-l3x0l` is on Google Cloud's billing-free **Starter Tier** (`runSaasUserFreeTier`), which blocks direct Cloud Run deploys using personal `gcloud auth login` credentials (`PERMISSION_DENIED: Deployments using end-user credentials are not allowed for this account`).
+>
+> - **Stay 100% billing-free:** Run the deploy commands below from the original managed VM/platform that provisioned `local-flames-l3x0l`.
+> - **Deploy from your own PC or Cloud Shell:** Link a billing account first at [Cloud Billing for `local-flames-l3x0l`](https://console.cloud.google.com/billing/linkedaccount?project=local-flames-l3x0l), then run the commands below.
 
-### Option A: Google Cloud Shell (Recommended)
+See [PROJECT_SUMMARY.md](./PROJECT_SUMMARY.md) for the complete architecture and agent handoff runbook.
 
-1. Open [Google Cloud Console](https://console.cloud.google.com/?project=local-flames-l3x0l) and click the **Activate Cloud Shell** (`>_`) icon in the top-right bar.
-2. Pull the latest code and build:
-   ```bash
-   git clone https://github.com/sayeke/Rent-payment.git
-   cd Rent-payment
-   # (On future updates: cd Rent-payment && git pull)
-   npm install
-   npm test
-   npm run build
-   ```
-3. Deploy to your existing Cloud Run service (`rent-payment`):
-   ```bash
-   gcloud run deploy rent-payment \
-     --source=. \
-     --region=asia-southeast1 \
-     --project=local-flames-l3x0l \
-     --allow-unauthenticated \
-     --no-build \
-     --quiet
-   ```
-   *(Optional: to get a new URL starting with `c-20-24-...`, replace `rent-payment` with `c-20-24` and then add the printed `.a.run.app` domain under **Firebase Console → Authentication → Settings → Authorized domains** so Admin Google Sign-In works on it.)*
-4. If `firestore.rules` ever changes, release it to the named database:
+### Prerequisites
+
+The `gcloud beta` component is required for `--no-build` deploys:
+
+```bash
+gcloud components install beta --quiet
+```
+
+*(On Windows in non-interactive shells, if bundled Python blocks self-updating, copy it first with `gcloud components copy-bundled-python`, set `CLOUDSDK_PYTHON` to the printed path, and re-run `gcloud components install beta --quiet`.)*
+
+### Build & Deploy
+
+```bash
+git clone https://github.com/sayeke/Rent-payment.git
+cd Rent-payment
+# (On future updates: git pull)
+npm install
+npm test
+npm run build
+
+# Update existing service (rent-payment-7bj3rajp3q-as.a.run.app)
+gcloud beta run deploy rent-payment \
+  --source=. \
+  --region=asia-southeast1 \
+  --project=local-flames-l3x0l \
+  --allow-unauthenticated \
+  --no-build \
+  --base-image=nodejs22 \
+  --max-instances=1 \
+  --memory=512Mi \
+  --cpu=1 \
+  --no-cpu-boost \
+  --quiet
+```
+
+*(Optional: to get a new URL starting with `c-20-24-...`, replace `rent-payment` with `c-20-24` in the command above, then add the printed `.a.run.app` domain under **Firebase Console → Authentication → Settings → Authorized domains** so Admin Google Sign-In works on it.)*
+
+### Post-Deploy Checks
+
+1. Verify `GET <url>/api/health` returns `{"ok":true,"databaseId":"rent-payment-db"}`.
+2. Verify `GET <url>/api/house/overview` returns HTTP `200` with `house.houseName === "C-20-24"` (this auto-migrates `settings/house.houseName` if still `"House Ledger"`).
+3. If `firestore.rules` changed, release it to the named database:
    ```bash
    gcloud alpha firebase security-rules release "cloud.firestore/rent-payment-db" \
      --source=firestore.rules \
      --project=local-flames-l3x0l \
      --quiet
    ```
+4. Sign in at `<url>/admin`, select **December 2026** (if still present), and click **Delete Month** so **January 2027** is your first month.
 
-### Option B: From Your Own Computer
-
-Install the [Google Cloud CLI (`gcloud`)](https://cloud.google.com/sdk/docs/install), then run:
-
-```bash
-gcloud auth login
-gcloud config set project local-flames-l3x0l
-npm install
-npm test
-npm run build
-gcloud run deploy rent-payment \
-  --source=. \
-  --region=asia-southeast1 \
-  --project=local-flames-l3x0l \
-  --allow-unauthenticated \
-  --no-build
-```
-
-Note: `.gcloudignore` keeps `dist/` and runtime server dependencies while excluding dev/browser-only packages so the `--no-build` source upload stays compact.
+Note: `.gcloudignore` keeps `dist/` and pure-JS runtime dependencies (`express`, `firebase-admin`) while excluding dev/browser-only packages so the `--no-build` source upload stays compact and free of platform-specific `.node` binaries.
