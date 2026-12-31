@@ -51,7 +51,7 @@ function CopyDetailRow({
       <button
         type="button"
         onClick={() => onCopy(id, copyValue ?? value)}
-        className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-medium transition-colors ${
+        className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-3 text-xs font-medium transition-colors ${
           isCopied
             ? 'border-[#A7F3D0] bg-[#ECFDF5] text-[#047857]'
             : 'border-[#E4E4E7] bg-white text-[#18181B] hover:bg-[#F4F4F5]'
@@ -206,8 +206,8 @@ export function DuitNowPaySheet({
     <ModalSheet
       open={open}
       onClose={onClose}
-      title="Bank num / QR"
-      subtitle={`${settings.houseName} · Bank Transfer & DuitNow QR`}
+      title="Bank & QR"
+      subtitle={`${settings.houseName} · Transfer details`}
       maxWidthClass="sm:max-w-md"
     >
       <div className="space-y-4">
@@ -227,7 +227,7 @@ export function DuitNowPaySheet({
             <button
               type="button"
               onClick={() => void handleCopy('amount', plainAmountCopy)}
-              className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border px-3.5 text-xs font-medium transition-colors ${
+              className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-3.5 text-xs font-medium transition-colors ${
                 copiedKey === 'amount'
                   ? 'border-[#A7F3D0] bg-[#ECFDF5] text-[#047857]'
                   : 'border-[#E4E4E7] bg-white text-[#18181B] hover:bg-[#F4F4F5]'

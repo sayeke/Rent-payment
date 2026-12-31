@@ -95,9 +95,9 @@ export function TenantBreakdownCard({
                             mimeType: line.billProofMimeType,
                           })
                         }
-                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#E4E4E7] bg-[#FAFAFA] px-3 text-xs font-medium text-[#18181B] transition-colors hover:bg-[#F4F4F5] sm:min-h-[32px] sm:rounded-full sm:px-2.5"
+                        className="inline-flex min-h-[34px] items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#E4E4E7] bg-[#FAFAFA] px-2.5 text-xs font-medium text-[#18181B] transition-colors hover:bg-[#F4F4F5]"
                       >
-                        <FileText className="h-3.5 w-3.5 text-zinc-500" />
+                        <FileText className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
                         <span>View Bill</span>
                       </button>
                     </div>
@@ -123,78 +123,92 @@ export function TenantBreakdownCard({
       )}
 
       {/* Summary & Confirmed Payments Footer */}
-      <div className="space-y-2 border-t border-[#E4E4E7] bg-[#FAFAFA] px-4 py-3.5 text-xs">
-        <div className="flex items-center justify-between gap-2 text-zinc-600">
-          <span>Month Total</span>
-          <MoneyText sen={statement.totalDueSen} className="font-medium text-[#18181B]" />
-        </div>
-
-        {statement.confirmedPaidSen !== 0 ? (
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between gap-2 text-[#047857]">
-              <span>Confirmed Payments</span>
-              <MoneyText sen={-statement.confirmedPaidSen} signed className="font-semibold" />
-            </div>
-
-            {confirmedEntries.length > 0 ? (
-              <div className="space-y-1 border-l-2 border-[#A7F3D0] pl-2.5 text-[11px] text-zinc-500">
-                {confirmedEntries.map((tx) => (
-                  <div key={tx.id} className="flex items-center justify-between gap-2">
-                    <span className="truncate">
-                      {formatShortDate(tx.createdAt)}
-                      {tx.note ? ` · ${tx.note}` : tx.type === 'MANUAL_PAYMENT' ? ' · Cash / Manual' : tx.type === 'REVERSAL' ? ' · Reversed' : ' · Confirmed'}
-                    </span>
-                    <MoneyText
-                      sen={-tx.amountSen}
-                      signed
-                      className={tx.amountSen >= 0 ? 'text-[#047857]' : 'text-[#BE123C]'}
-                    />
-                  </div>
-                ))}
+      {(() => {
+        const showPaymentWaterfall =
+          statement.confirmedPaidSen !== 0 || statement.pendingSubmissionCount > 0;
+        return (
+          <div className="space-y-2 border-t border-[#E4E4E7] bg-[#FAFAFA] px-4 py-3.5 text-xs">
+            {showPaymentWaterfall ? (
+              <div className="flex items-center justify-between gap-2 text-zinc-600">
+                <span>Month Total</span>
+                <MoneyText sen={statement.totalDueSen} className="font-medium text-[#18181B]" />
               </div>
             ) : null}
-          </div>
-        ) : null}
 
-        {statement.pendingSubmissionCount > 0 ? (
-          <div className="flex items-center justify-between gap-2 text-[#B45309]">
-            <span>Pending Review (not deducted yet)</span>
-            <span className="font-medium tabular-nums">
-              {statement.pendingReviewSen > 0 ? (
-                <MoneyText sen={statement.pendingReviewSen} />
-              ) : (
-                `${statement.pendingSubmissionCount} receipt`
-              )}
-            </span>
-          </div>
-        ) : null}
+            {statement.confirmedPaidSen !== 0 ? (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2 text-[#047857]">
+                  <span>Confirmed Payments</span>
+                  <MoneyText sen={-statement.confirmedPaidSen} signed className="font-semibold" />
+                </div>
 
-        <div className="flex items-baseline justify-between gap-2 border-t border-[#E8E8E8] pt-2.5">
-          <span className="text-sm font-semibold text-[#111111]">
-            {statement.isHouseLead
-              ? 'Admin Share (Self-Settled)'
-              : statement.balanceSen < 0
-                ? 'Overpayment Credit'
-                : 'Remaining Due'}
-          </span>
-          <MoneyText
-            sen={
-              statement.isHouseLead
-                ? statement.totalDueSen
-                : statement.balanceSen < 0
-                  ? Math.abs(statement.balanceSen)
-                  : statement.balanceSen
-            }
-            className={`text-base font-semibold ${
-              statement.isHouseLead
-                ? 'text-[#18181B]'
-                : statement.balanceSen <= 0
-                  ? 'text-[#047857]'
-                  : 'text-[#18181B]'
-            }`}
-          />
-        </div>
-      </div>
+                {confirmedEntries.length > 0 ? (
+                  <div className="space-y-1 border-l-2 border-[#A7F3D0] pl-2.5 text-[11px] text-zinc-500">
+                    {confirmedEntries.map((tx) => (
+                      <div key={tx.id} className="flex items-center justify-between gap-2">
+                        <span className="truncate">
+                          {formatShortDate(tx.createdAt)}
+                          {tx.note ? ` · ${tx.note}` : tx.type === 'MANUAL_PAYMENT' ? ' · Cash / Manual' : tx.type === 'REVERSAL' ? ' · Reversed' : ' · Confirmed'}
+                        </span>
+                        <MoneyText
+                          sen={-tx.amountSen}
+                          signed
+                          className={tx.amountSen >= 0 ? 'text-[#047857]' : 'text-[#BE123C]'}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+
+            {statement.pendingSubmissionCount > 0 ? (
+              <div className="flex items-center justify-between gap-2 text-[#B45309]">
+                <span>Pending Review (not deducted yet)</span>
+                <span className="font-medium tabular-nums">
+                  {statement.pendingReviewSen > 0 ? (
+                    <MoneyText sen={statement.pendingReviewSen} />
+                  ) : (
+                    `${statement.pendingSubmissionCount} receipt`
+                  )}
+                </span>
+              </div>
+            ) : null}
+
+            <div
+              className={`flex items-baseline justify-between gap-2 ${
+                showPaymentWaterfall ? 'border-t border-[#E8E8E8] pt-2.5' : ''
+              }`}
+            >
+              <span className="text-sm font-semibold text-[#111111]">
+                {statement.isHouseLead
+                  ? 'Admin Share'
+                  : statement.balanceSen < 0
+                    ? 'Overpayment Credit'
+                    : showPaymentWaterfall
+                      ? 'Remaining Due'
+                      : 'Total Due'}
+              </span>
+              <MoneyText
+                sen={
+                  statement.isHouseLead
+                    ? statement.totalDueSen
+                    : statement.balanceSen < 0
+                      ? Math.abs(statement.balanceSen)
+                      : statement.balanceSen
+                }
+                className={`text-base font-semibold ${
+                  statement.isHouseLead
+                    ? 'text-[#18181B]'
+                    : statement.balanceSen <= 0
+                      ? 'text-[#047857]'
+                      : 'text-[#18181B]'
+                }`}
+              />
+            </div>
+          </div>
+        );
+      })()}
     </section>
   );
 }

@@ -104,8 +104,14 @@ export function TenantHeroCard({
 
   const displayAmountSen = isCredit ? Math.abs(statement.balanceSen) : Math.max(0, statement.balanceSen);
 
+  const hasPaymentActivity =
+    statement.pendingSubmissionCount > 0 ||
+    statement.confirmedPaidSen > 0 ||
+    isSettled ||
+    isCredit;
+
   return (
-    <section className="rounded-2xl border border-[#E4E4E7] bg-white p-5">
+    <section className="rounded-2xl border border-[#E4E4E7] bg-white p-4 sm:p-5">
       {/* Top cycle meta + StatusPill */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 text-xs text-zinc-500">
@@ -116,7 +122,7 @@ export function TenantHeroCard({
       </div>
 
       {/* Hero Monetary Figure */}
-      <div className="mt-4">
+      <div className="mt-3.5">
         <p className="text-xs font-medium text-[#5F6368]">{heroLabel}</p>
         <div className="mt-1 flex items-baseline gap-2">
           <MoneyText
@@ -128,33 +134,35 @@ export function TenantHeroCard({
           />
         </div>
 
-        {/* Sub-summary for partial payment / credit / total */}
-        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-500">
-          <span>
-            Total bill:{' '}
-            <MoneyText sen={statement.totalDueSen} className="font-medium text-zinc-700" />
-          </span>
-          {statement.confirmedPaidSen > 0 ? (
-            <>
-              <span aria-hidden="true">·</span>
-              <span>
-                Confirmed paid:{' '}
-                <MoneyText sen={statement.confirmedPaidSen} className="font-medium text-[#047857]" />
-              </span>
-            </>
-          ) : null}
-          {isCredit ? (
-            <>
-              <span aria-hidden="true">·</span>
-              <span className="font-medium text-[#047857]">Credit carries to next month</span>
-            </>
-          ) : null}
-        </div>
+        {/* Sub-summary only when payment or credit exists (avoids repeating the exact unpaid total) */}
+        {statement.confirmedPaidSen > 0 || isCredit ? (
+          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-500">
+            <span>
+              Total bill:{' '}
+              <MoneyText sen={statement.totalDueSen} className="font-medium text-zinc-700" />
+            </span>
+            {statement.confirmedPaidSen > 0 ? (
+              <>
+                <span aria-hidden="true">·</span>
+                <span>
+                  Confirmed paid:{' '}
+                  <MoneyText sen={statement.confirmedPaidSen} className="font-medium text-[#047857]" />
+                </span>
+              </>
+            ) : null}
+            {isCredit ? (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="font-medium text-[#047857]">Credit carries to next month</span>
+              </>
+            ) : null}
+          </div>
+        ) : null}
       </div>
 
       {/* Pending review calm banner */}
       {statement.pendingSubmissionCount > 0 ? (
-        <div className="mt-4 flex items-start gap-2 rounded-xl border border-[#FDE68A] bg-[#FFFBEB] px-3.5 py-2.5 text-xs text-[#B45309]">
+        <div className="mt-3.5 flex items-start gap-2 rounded-xl border border-[#FDE68A] bg-[#FFFBEB] px-3.5 py-2.5 text-xs text-[#B45309]">
           <Clock className="mt-0.5 h-4 w-4 shrink-0" />
           <span>
             {statement.pendingSubmissionCount}{' '}
@@ -167,15 +175,15 @@ export function TenantHeroCard({
       ) : null}
 
       {isCarriedForward ? (
-        <div className="mt-4 rounded-xl border border-[#FDE68A] bg-[#FFFBEB] px-3.5 py-2.5 text-xs text-[#B45309]">
+        <div className="mt-3.5 rounded-xl border border-[#FDE68A] bg-[#FFFBEB] px-3.5 py-2.5 text-xs text-[#B45309]">
           Any unpaid balance from {cycle.label} has been carried forward into the next month&apos;s
           bill.
         </div>
       ) : null}
 
-      {/* 3-Step Payment Progress Tracker */}
-      {!isCarriedForward ? (
-        <div className="mt-5 border-t border-[#E4E4E7] pt-4">
+      {/* 3-Step Payment Progress Tracker — shown only once payment activity starts */}
+      {!isCarriedForward && hasPaymentActivity ? (
+        <div className="mt-4 border-t border-[#E4E4E7] pt-3.5">
           <ol className="grid grid-cols-3 gap-2" aria-label="Payment progress">
             {steps.map((step, index) => {
               const dotClass =
@@ -227,33 +235,29 @@ export function TenantHeroCard({
         </div>
       ) : null}
 
-      {/* Primary & Secondary Mobile-First CTAs */}
+      {/* Side-by-side Mobile-First CTAs (short zero-wrap labels) */}
       {!isCarriedForward ? (
-        <div className="mt-5 flex flex-col gap-2.5 sm:flex-row">
+        <div className="mt-4 grid grid-cols-2 gap-2.5">
           <button
             type="button"
             onClick={onOpenUpload}
-            className={`inline-flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-xl px-4 text-sm font-medium transition-colors ${
+            className={`inline-flex min-h-[46px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3 text-xs font-medium transition-colors sm:text-sm ${
               statement.balanceSen > 0
                 ? 'bg-[#18181B] text-white hover:bg-zinc-800'
                 : 'border border-[#E4E4E7] bg-white text-[#18181B] hover:bg-[#F4F4F5]'
             }`}
           >
-            <Upload className="h-4 w-4" />
-            <span>
-              {statement.balanceSen > 0
-                ? 'Upload Receipt(s) (PNG / PDF)'
-                : 'Upload Another Receipt'}
-            </span>
+            <Upload className="h-4 w-4 shrink-0" />
+            <span>{statement.balanceSen > 0 ? 'Upload Receipt' : 'Add Receipt'}</span>
           </button>
 
           <button
             type="button"
             onClick={onOpenHowToPay}
-            className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl border border-[#E4E4E7] bg-white px-4 text-sm font-medium text-[#18181B] transition-colors hover:bg-[#F4F4F5] sm:w-auto"
+            className="inline-flex min-h-[46px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-[#E4E4E7] bg-white px-3 text-xs font-medium text-[#18181B] transition-colors hover:bg-[#F4F4F5] sm:text-sm"
           >
-            <QrCode className="h-4 w-4 text-zinc-600" />
-            <span>Bank num / QR</span>
+            <QrCode className="h-4 w-4 shrink-0 text-zinc-600" />
+            <span>Bank / QR</span>
           </button>
         </div>
       ) : null}

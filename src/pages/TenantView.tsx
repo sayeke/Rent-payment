@@ -404,7 +404,7 @@ export function TenantView({ tenantId, legacyToken, data, onNavigate }: TenantVi
                 activeRouteNavigate('/');
               }}
               aria-label="Back to house overview"
-              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-[#E8E8E8] bg-[#F9FAFB] text-[#5F6368] hover:bg-[#F4F5F6] hover:text-[#111111]"
+              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-[#E8E8E8] bg-[#F9FAFB] text-[#5F6368] hover:bg-[#F4F5F6] hover:text-[#111111]"
             >
               <ArrowLeft className="h-4 w-4" />
             </a>
@@ -412,7 +412,7 @@ export function TenantView({ tenantId, legacyToken, data, onNavigate }: TenantVi
               <p className="truncate text-xs text-[#5F6368]">{settings.houseName}</p>
               <div className="mt-0.5 flex items-center gap-1.5">
                 {data.tenants.filter((t) => t.status === 'active').length > 1 ? (
-                  <div className="relative">
+                  <div className="relative min-w-0">
                     <select
                       aria-label="Switch housemate"
                       value={tenant.id}
@@ -423,7 +423,7 @@ export function TenantView({ tenantId, legacyToken, data, onNavigate }: TenantVi
                           : e.target.value;
                         activeRouteNavigate(`/tenant/${slug}`);
                       }}
-                      className="appearance-none bg-transparent pr-5 text-sm font-semibold tracking-tight text-[#111111] focus:outline-none"
+                      className="max-w-[140px] appearance-none truncate bg-transparent pr-5 text-sm font-semibold tracking-tight text-[#111111] focus:outline-none sm:max-w-none"
                     >
                       {data.tenants
                         .filter((t) => t.status === 'active' || t.id === tenant.id)
@@ -465,7 +465,7 @@ export function TenantView({ tenantId, legacyToken, data, onNavigate }: TenantVi
                   setSelectedCycleId(e.target.value);
                   if (activeTab !== 'month') setActiveTab('month');
                 }}
-                className="min-h-[44px] appearance-none rounded-xl border border-[#E4E4E7] bg-white py-2 pr-8 pl-3 text-xs font-medium text-[#18181B] transition-colors hover:bg-[#FAFAFA] focus:border-[#18181B] focus:outline-none"
+                className="min-h-[38px] max-w-[140px] appearance-none truncate rounded-xl border border-[#E4E4E7] bg-white py-1.5 pr-7 pl-3 text-xs font-medium text-[#18181B] transition-colors hover:bg-[#FAFAFA] focus:border-[#18181B] focus:outline-none sm:max-w-none"
               >
                 {sortedCycles.map((cycle) => (
                   <option key={cycle.id} value={cycle.id}>
@@ -474,7 +474,7 @@ export function TenantView({ tenantId, legacyToken, data, onNavigate }: TenantVi
                 ))}
               </select>
               <ChevronDown
-                className="pointer-events-none absolute top-1/2 right-2.5 h-4 w-4 -translate-y-1/2 text-zinc-500"
+                className="pointer-events-none absolute top-1/2 right-2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500"
                 aria-hidden="true"
               />
             </div>

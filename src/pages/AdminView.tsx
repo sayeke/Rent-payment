@@ -651,14 +651,14 @@ export function AdminView({ data, subPath, onNavigate }: AdminViewProps) {
               </h1>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex shrink-0 items-center gap-2">
               {sortedCycles.length > 0 && (
                 <div className="relative">
                   <select
                     aria-label="Select billing month"
                     value={activeCycle?.id ?? ''}
                     onChange={(e) => setSelectedCycleId(e.target.value)}
-                    className="min-h-[38px] appearance-none rounded-lg border border-zinc-200 bg-white py-1.5 pl-3 pr-8 text-xs font-medium text-zinc-900 hover:border-zinc-300 focus:border-zinc-900 focus:outline-none sm:text-sm"
+                    className="min-h-[38px] max-w-[140px] appearance-none truncate rounded-lg border border-zinc-200 bg-white py-1.5 pl-3 pr-7 text-xs font-medium text-zinc-900 hover:border-zinc-300 focus:border-zinc-900 focus:outline-none sm:max-w-none sm:pr-8 sm:text-sm"
                   >
                     {sortedCycles.map((cycle) => (
                       <option key={cycle.id} value={cycle.id}>
@@ -667,17 +667,18 @@ export function AdminView({ data, subPath, onNavigate }: AdminViewProps) {
                       </option>
                     ))}
                   </select>
-                  <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
+                  <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500 sm:right-2.5" />
                 </div>
               )}
 
               <button
                 type="button"
                 onClick={() => setNewMonthModalOpen(true)}
-                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-zinc-900 px-3 text-xs font-medium text-white hover:bg-zinc-800 sm:px-3.5"
+                className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-zinc-900 px-3 text-xs font-medium text-white hover:bg-zinc-800 sm:px-3.5"
               >
-                <CalendarPlus className="h-3.5 w-3.5" />
-                <span>+ New Month</span>
+                <CalendarPlus className="h-3.5 w-3.5 shrink-0" />
+                <span className="sm:hidden">New</span>
+                <span className="hidden sm:inline">New Month</span>
               </button>
             </div>
           </div>
