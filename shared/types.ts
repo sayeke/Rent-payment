@@ -210,6 +210,8 @@ export interface BillItem {
   isCarryOver?: boolean;
   /** True for move-in deposit line items (e.g. `1050 Deposit`). */
   creditsDeposit?: boolean;
+  /** Optional link back to a payment submission that auto-created a deposit-share bill credit. */
+  sourceSubmissionId?: string | null;
   /** Optional utility bill proof file stored in `receipt_files`. */
   billProofFileId?: string | null;
   billProofName?: string | null;
@@ -368,6 +370,12 @@ export interface DepositTransaction {
   cycleId?: CycleId | null;
   submissionId?: string | null;
   note?: string;
+  /** Optional non-PII buy-in payout metadata when a new tenant's deposit is split among existing holders. */
+  payoutCreditSen?: Sen | null;
+  sourceTenantId?: string | null;
+  sourceTenantName?: string | null;
+  sourceDepositTotalSen?: Sen | null;
+  splitCount?: number | null;
   createdBy: string;
   createdAt: IsoTimestamp;
 }
@@ -408,6 +416,12 @@ export interface LedgerTransaction {
   submissionId?: string | null;
   relatedTransactionId?: string | null;
   note?: string;
+  /** Optional non-PII buy-in payout metadata when a new tenant's deposit is split among existing holders. */
+  payoutCreditSen?: Sen | null;
+  sourceTenantId?: string | null;
+  sourceTenantName?: string | null;
+  sourceDepositTotalSen?: Sen | null;
+  splitCount?: number | null;
   createdBy: string;
   createdAt: IsoTimestamp;
 }
@@ -610,6 +624,8 @@ export interface ConfirmPaymentRequest {
   confirmedAmountSen: Sen;
   note?: string;
   creditDepositSen?: Sen;
+  redistributeDepositToTenantIds?: string[];
+  applyBillCreditToRecipients?: boolean;
 }
 
 export interface RejectPaymentRequest {
@@ -621,6 +637,18 @@ export interface RecordManualPaymentRequest {
   cycleId: CycleId;
   tenantId: string;
   amountSen: Sen;
+  note?: string;
+  creditDepositSen?: Sen;
+  redistributeDepositToTenantIds?: string[];
+  applyBillCreditToRecipients?: boolean;
+}
+
+export interface RecordDepositBuyInRequest {
+  payerTenantId: string;
+  amountSen: Sen;
+  recipientTenantIds: string[];
+  cycleId?: CycleId | null;
+  applyBillCreditToRecipients?: boolean;
   note?: string;
 }
 

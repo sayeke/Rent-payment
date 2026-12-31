@@ -407,6 +407,21 @@ describe('server/domain.js parity with shared/calculator.ts', () => {
       sharedCalc.computeRolloverCandidates(sharedOverview.statements, '2026-12'),
     );
   });
+
+  it('matches shared/calculator.ts identically on computeDepositRedistribution', () => {
+    expect(serverDomain.computeDepositRedistribution(105000, ['danish', 'atie', 'aryan'])).toEqual(
+      sharedCalc.computeDepositRedistribution(105000, ['danish', 'atie', 'aryan']),
+    );
+    expect(serverDomain.computeDepositRedistribution(100000, ['a', 'b', 'c', 'b'])).toEqual(
+      sharedCalc.computeDepositRedistribution(100000, ['a', 'b', 'c', 'b']),
+    );
+    expect(serverDomain.computeDepositRedistribution(105000, [])).toEqual(
+      sharedCalc.computeDepositRedistribution(105000, []),
+    );
+    expect(serverDomain.computeDepositRedistribution(0, ['danish'])).toEqual(
+      sharedCalc.computeDepositRedistribution(0, ['danish']),
+    );
+  });
 });
 
 describe('server/storage.js binary validation helpers', () => {

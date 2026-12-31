@@ -804,3 +804,21 @@ export function computeMoveOutSettlement(input) {
     summaryText: summaryLines.join('\n'),
   };
 }
+
+export function computeDepositRedistribution(depositAmountSen, recipientIds) {
+  const recipients = uniqueIds(recipientIds);
+  const totalSen = normalizeZero(Math.round(depositAmountSen));
+  if (recipients.length === 0 || totalSen <= 0) {
+    return {};
+  }
+
+  const base = Math.floor(totalSen / recipients.length);
+  const rem = totalSen % recipients.length;
+  const out = {};
+
+  recipients.forEach((tenantId, index) => {
+    out[tenantId] = normalizeZero(base + (index < rem ? 1 : 0));
+  });
+
+  return out;
+}

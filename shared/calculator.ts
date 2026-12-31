@@ -694,3 +694,29 @@ export function computeMoveOutSettlement(input: MoveOutSettlementInput): MoveOut
     summaryText: summaryLines.join('\n'),
   };
 }
+
+/**
+ * Splits a new tenant's deposit amount equally across existing deposit holders using exact
+ * integer division so the distributed shares always sum to `depositAmountSen`.
+ * Example: `105000` across `['danish', 'atie', 'aryan']` -> `{ danish: 35000, atie: 35000, aryan: 35000 }`.
+ */
+export function computeDepositRedistribution(
+  depositAmountSen: Sen,
+  recipientIds: readonly string[],
+): Record<string, Sen> {
+  const recipients = uniqueIds(recipientIds);
+  const totalSen = normalizeZero(Math.round(depositAmountSen));
+  if (recipients.length === 0 || totalSen <= 0) {
+    return {};
+  }
+
+  const base = Math.floor(totalSen / recipients.length);
+  const rem = totalSen % recipients.length;
+  const out: Record<string, Sen> = {};
+
+  recipients.forEach((tenantId, index) => {
+    out[tenantId] = normalizeZero(base + (index < rem ? 1 : 0));
+  });
+
+  return out;
+}

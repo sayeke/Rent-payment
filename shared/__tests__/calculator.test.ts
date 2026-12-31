@@ -4,6 +4,7 @@ import {
   calculateReimbursementSplit,
   computeBillShares,
   computeCycleOverview,
+  computeDepositRedistribution,
   computeMoveOutSettlement,
   computeRolloverCandidates,
   computeTenantStatement,
@@ -646,6 +647,26 @@ describe('Month rollover candidates & move-out deposit settlement', () => {
     expect(overview.totalOutstandingSen).toBe(0);
     expect(overview.totalOverpaymentCreditsSen).toBe(0);
     expect(computeRolloverCandidates(overview.statements, '2026-12')).toEqual([]);
+  });
+
+  it('redistributes a new tenant deposit evenly across existing holders with exact integer division', () => {
+    // 3 existing holders at RM 1,400 each; new person pays RM 1,050 -> RM 350 each -> everyone holds RM 1,050
+    const shares = computeDepositRedistribution(105000, ['danish', 'atie', 'aryan']);
+    expect(shares).toEqual({ danish: 35000, atie: 35000, aryan: 35000 });
+    expect(140000 - shares.danish).toBe(105000);
+    expect(140000 - shares.atie).toBe(105000);
+    expect(140000 - shares.aryan).toBe(105000);
+    expect(105000 * 4).toBe(420000);
+
+    // Non-divisible amount sums exactly to input total
+    const oddShares = computeDepositRedistribution(100000, ['a', 'b', 'c', 'b']);
+    expect(oddShares).toEqual({ a: 33334, b: 33333, c: 33333 });
+    expect(Object.values(oddShares).reduce((s, n) => s + n, 0)).toBe(100000);
+
+    // Empty recipients or non-positive amount returns empty map
+    expect(computeDepositRedistribution(105000, [])).toEqual({});
+    expect(computeDepositRedistribution(0, ['danish'])).toEqual({});
+    expect(computeDepositRedistribution(-5000, ['danish'])).toEqual({});
   });
 });
 
