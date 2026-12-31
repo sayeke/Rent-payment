@@ -1,0 +1,218 @@
+rules_version = '2';
+
+// ============================================================================
+// House Ledger (MYR Shared Rent & Bills Tracker) — Firestore Security Rules
+// ============================================================================
+//
+// Architecture & Security Model:
+// - This application is a shared Malaysian housemate rent & utility ledger where
+//   the owner explicitly requested "everyone see everything" read visibility
+//   across the house ledger paired with zero-PIN personal tenant links (`/t/:token`)
+//   that do not require tenants to create Firebase Auth accounts.
+// - ALL database writes (create, update, delete) are strictly server-owned and
+//   performed exclusively by the Express backend using `firebase-admin`:
+//     * Admin mutations require a cryptographically verified Google Sign-In
+//       Firebase ID token (`email_verified === true`) checked against the
+//       server-only `admin_config/access` allowlist.
+//     * Tenant receipt uploads require a valid, active 144-bit unguessable token
+//       resolved server-side against `tenant_tokens/{token}`, and are always
+//       created as `PENDING_REVIEW` with `confirmedAmountSen: 0` (OCR is assist-only).
+// - All sensitive/private collections and documents (`admin_config`,
+//   `tenant_tokens`, `payment_submission_private`, `receipt_files`, and
+//   `settings/payment_instructions`) are completely inaccessible from the client
+//   Firestore SDK:
+//     * Payout coordinates (payeeName, payeeAliases, bankAccountNumber, duitNowId,
+//       duitNowQrFileId) live exclusively in `settings/payment_instructions`
+//       (blocked by `settingId == 'house'`) and are returned only via verified Admin
+//       or active Tenant portal APIs.
+//     * Receipt metadata, file IDs/hashes, structured OCR details, tenant notes,
+//       and admin email attribution live exclusively in `payment_submission_private`
+//       (`allow read, write: if false;`), while raw OCR text dumps (`rawTextSnippet`,
+//       `amountCandidates`) are never persisted to Firestore.
+//     * Binary receipt and DuitNow QR blobs in `receipt_files` (`allow read, write: if false;`)
+//       are streamed only through Express `GET /api/files/:fileId` with header-only
+//       Admin Bearer or active `X-Tenant-Token` authentication.
+//     * Public collections (`payment_submissions`, `ledger_transactions`,
+//       `deposit_transactions`) store only the non-PII actor label `'House Admin'`
+//       (never personal admin email addresses).
+//
+// Assumed Data Model (12 top-level collections, zero subcollections):
+// 1. /settings/house (PUBLIC NON-PII):
+//    houseName: string (<= 100), currency: 'MYR', bankName: string (<= 60),
+//    bankAccountLast4?: string (<= 4), hasDuitNowQr: bool,
+//    defaultRoundingMode: 'smart'|'exact'|'round_up_10', dueDayOfMonth: int (1..31),
+//    moveInFeeTemplate: list<map> (<= 20 items), updatedAt: ISO-8601 string.
+// 2. /settings/payment_instructions (SERVER-ONLY, denied by settingId == 'house'):
+//    payeeName: string (<= 120), payeeAliases: list<string> (<= 20),
+//    bankName: string (<= 60), bankAccountNumber: string (<= 40),
+//    bankAccountLast4?: string (<= 4), duitNowId?: string (<= 60),
+//    duitNowQrFileId?: string|null (<= 128), duitNowQrMimeType?: string|null (<= 60),
+//    updatedAt: ISO-8601 string.
+// 3. /tenants/{tenantId} (PUBLIC NON-PII, ZERO tokens):
+//    id: string (<= 64), name: string (<= 80), roomLabel?: string (<= 40),
+//    baseRentSen: int (>= 0), isHouseLead: bool, includeInDefaultSplits: bool,
+//    status: 'active'|'moved_out', depositBalanceSen: int,
+//    moveInDate?: string|null (<= 20), moveOutDate?: string|null (<= 20),
+//    sortOrder: int, createdAt: ISO-8601 string, updatedAt: ISO-8601 string.
+// 4. /fixed_bills/{billId} (PUBLIC NON-PII):
+//    id: string (<= 64), label: string (<= 100), amountSen: int (>= 0),
+//    participantIds: list<string> (<= 30), roundingMode?: 'smart'|'exact'|'round_up_10',
+//    manualOverrides?: map<string, int>, active: bool, sortOrder: int,
+//    createdAt: ISO-8601 string, updatedAt: ISO-8601 string.
+// 5. /cycles/{cycleId} (PUBLIC NON-PII, ID: YYYY-MM):
+//    id: string (YYYY-MM), label: string (<= 60), dueDate: string (<= 20),
+//    status: 'open'|'closed', roundingMode: 'smart'|'exact'|'round_up_10',
+//    rolloverAppliedFromCycleId?: string|null (<= 16), notes?: string (<= 500),
+//    createdAt: ISO-8601 string, updatedAt: ISO-8601 string.
+// 6. /bill_items/{billItemId} (PUBLIC NON-PII):
+//    id: string (<= 64), cycleId: string (YYYY-MM),
+//    type: 'rent'|'fixed_shared'|'variable_shared'|'misc', label: string (<= 120),
+//    totalAmountSen: int, splitMode?: 'equal'|'individual'|'reimbursement',
+//    participantIds: list<string> (<= 30), tenantId?: string|null (<= 64),
+//    paidByTenantId?: string|null (<= 64), roundingMode?: 'smart'|'exact'|'round_up_10',
+//    manualOverrides?: map<string, int>, templateId?: string|null (<= 64),
+//    sourceCycleId?: string|null (<= 16), isCarryOver?: bool, creditsDeposit?: bool,
+//    billProofFileId?: string|null (<= 128), billProofName?: string|null (<= 160),
+//    billProofMimeType?: string|null (<= 60), notes?: string (<= 500),
+//    sortOrder: int, createdAt: ISO-8601 string, updatedAt: ISO-8601 string.
+// 7. /payment_submissions/{submissionId} (PUBLIC NON-PII STATUS SUMMARY ONLY):
+//    id: string (<= 64), cycleId: string (YYYY-MM), tenantId: string (<= 64),
+//    tenantName: string (<= 80), status: 'PENDING_REVIEW'|'CONFIRMED_FULL'|'CONFIRMED_PARTIAL'|'REJECTED'|'REVERSED',
+//    hasReceiptFile: bool, ocrSummaryBadge?: map (non-PII enum/bool/int flags only),
+//    declaredAmountSen?: int|null, confirmedAmountSen: int (>= 0),
+//    ledgerTransactionId?: string|null (<= 64), rejectionReasonCode?: string|null,
+//    rejectionNote?: string|null (<= 500), reviewedBy?: string|null ('House Admin', zero email),
+//    reviewedAt?: string|null, submittedAt: ISO-8601 string, updatedAt: ISO-8601 string.
+// 8. /payment_submission_private/{submissionId} (SERVER-ONLY):
+//    submissionId: string (<= 64), cycleId: string (YYYY-MM), tenantId: string (<= 64),
+//    receiptFileId: string (<= 128), fileName: string (<= 180), mimeType: string,
+//    fileSizeBytes: int (1..716800), fileSha256: string (64 hex), tenantNote?: string (<= 500),
+//    ocrResult: map (structured assist-only summary, no rawTextSnippet/amountCandidates),
+//    reviewedByEmail?: string|null (<= 160), createdAt: ISO-8601 string, updatedAt: ISO-8601 string.
+// 9. /ledger_transactions/{transactionId} (PUBLIC NON-PII, append-only server ledger):
+//    id: string (<= 64), cycleId: string (YYYY-MM), tenantId: string (<= 64),
+//    type: 'RECEIPT_CONFIRM'|'MANUAL_PAYMENT'|'REVERSAL'|'CARRYOVER_SETTLED',
+//    amountSen: int, submissionId?: string|null (<= 64),
+//    relatedTransactionId?: string|null (<= 64), note?: string (<= 500),
+//    createdBy: string ('House Admin', zero email), createdAt: ISO-8601 string.
+// 10. /deposit_transactions/{transactionId} (PUBLIC NON-PII, append-only deposit vault log):
+//    id: string (<= 64), tenantId: string (<= 64),
+//    type: 'MOVE_IN'|'TOP_UP'|'DEDUCTION'|'REFUND'|'ADJUSTMENT',
+//    amountSen: int, label: string (<= 120), cycleId?: string|null (<= 16),
+//    submissionId?: string|null (<= 64), note?: string (<= 500),
+//    createdBy: string ('House Admin', zero email), createdAt: ISO-8601 string.
+// 11. /admin_config/{configId} (SERVER-ONLY, doc ID: 'access'):
+//    adminEmails: list<string> (verified admin allowlist), updatedAt: ISO-8601 string.
+// 12. /tenant_tokens/{token} (SERVER-ONLY, doc ID: 24-char base64url token):
+//    tenantId: string (<= 64), active: bool, notes?: string (<= 500, private admin notes),
+//    createdAt: ISO-8601 string, rotatedAt?: ISO-8601 string.
+// 13. /receipt_files/{fileId} (SERVER-ONLY binary storage):
+//    id: string (<= 128), kind: 'payment_receipt'|'utility_bill'|'duitnow_qr',
+//    tenantId?: string|null, cycleId?: string|null, fileName: string (<= 180),
+//    mimeType: string, sizeBytes: int (1..716800), sha256: string (64 hex),
+//    data: bytes (<= 700 KiB), createdAt: ISO-8601 string.
+//
+// Principal Access Matrix (Client Firestore SDK):
+// - /admin_config/{configId}                -> get/list: DENIED; create/update/delete: DENIED (server-only)
+// - /tenant_tokens/{token}                  -> get/list: DENIED; create/update/delete: DENIED (server-only)
+// - /payment_submission_private/{subId}     -> get/list: DENIED; create/update/delete: DENIED (server-only)
+// - /receipt_files/{fileId}                 -> get/list: DENIED; create/update/delete: DENIED (server-only)
+// - /settings/{settingId}                   -> get: public ONLY when settingId == 'house' (blocks payment_instructions); list: DENIED; create/update/delete: DENIED (server-only)
+// - /tenants/{tenantId}                     -> get/list: public shared house ledger; create/update/delete: DENIED (server-only)
+// - /fixed_bills/{billId}                   -> get/list: public shared house ledger; create/update/delete: DENIED (server-only)
+// - /cycles/{cycleId}                       -> get/list: public shared house ledger; create/update/delete: DENIED (server-only)
+// - /bill_items/{billItemId}                -> get/list: public shared house ledger; create/update/delete: DENIED (server-only)
+// - /payment_submissions/{submissionId}     -> get/list: public non-PII status summary; create/update/delete: DENIED (server-only)
+// - /ledger_transactions/{transactionId}    -> get/list: public shared house ledger; create/update/delete: DENIED (server-only)
+// - /deposit_transactions/{transactionId}   -> get/list: public shared house ledger; create/update/delete: DENIED (server-only)
+// - /{document=**} (catch-all)              -> get/list/create/update/delete: DENIED
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ========================================================================
+    // Private / Server-Only Collections (NEVER accessible via Client SDK)
+    // ========================================================================
+
+    // Stores verified Google Admin allowlist emails (`admin_config/access`).
+    match /admin_config/{configId} {
+      allow read, write: if false;
+    }
+
+    // Maps unguessable 144-bit personal portal tokens to tenantId + private admin notes.
+    match /tenant_tokens/{token} {
+      allow read, write: if false;
+    }
+
+    // Private receipt metadata, file IDs/hashes, structured OCR details, tenant notes, and admin email attribution.
+    match /payment_submission_private/{submissionId} {
+      allow read, write: if false;
+    }
+
+    // Raw binary receipts, utility bills, and DuitNow QR blobs (streamed only via Express `/api/files/:fileId`).
+    match /receipt_files/{fileId} {
+      allow read, write: if false;
+    }
+
+    // ========================================================================
+    // Shared House Ledger Collections (Read-Only on Client; All Writes Server-Only)
+    // ========================================================================
+
+    // Public non-PII house configuration (`settings/house` ONLY; `settings/payment_instructions` & listing denied).
+    match /settings/{settingId} {
+      allow get: if settingId == 'house';
+      allow list: if false;
+      allow create, update, delete: if false;
+    }
+
+    // Public-safe housemate profiles (zero PII, zero tokens).
+    match /tenants/{tenantId} {
+      allow get, list: if true;
+      allow create, update, delete: if false;
+    }
+
+    // Recurring shared bill templates (e.g. WiFi).
+    match /fixed_bills/{billId} {
+      allow get, list: if true;
+      allow create, update, delete: if false;
+    }
+
+    // Monthly billing cycles (YYYY-MM).
+    match /cycles/{cycleId} {
+      allow get, list: if true;
+      allow create, update, delete: if false;
+    }
+
+    // Per-cycle rent, fixed shared, variable shared, and misc/reimbursement line items.
+    match /bill_items/{billItemId} {
+      allow get, list: if true;
+      allow create, update, delete: if false;
+    }
+
+    // Public non-PII payment submission status summaries (sensitive receipt/OCR data locked in `payment_submission_private`).
+    match /payment_submissions/{submissionId} {
+      allow get, list: if true;
+      allow create, update, delete: if false;
+    }
+
+    // Append-only confirmed payment, reversal, and rollover ledger entries (non-PII actor label).
+    match /ledger_transactions/{transactionId} {
+      allow get, list: if true;
+      allow create, update, delete: if false;
+    }
+
+    // Append-only housemate security deposit vault audit log (non-PII actor label).
+    match /deposit_transactions/{transactionId} {
+      allow get, list: if true;
+      allow create, update, delete: if false;
+    }
+
+    // ========================================================================
+    // Default Catch-All Deny (Blocks all undeclared collections & subcollections)
+    // ========================================================================
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
