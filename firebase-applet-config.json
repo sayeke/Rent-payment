@@ -1,0 +1,11 @@
+{
+  "apiKey": "AIzaSyASBv1yxNvcY-_VnXC6EmzPGJHMZb3KiKY",
+  "appId": "1:776693543479:web:755b99f8c2aaf5b090c5b2",
+  "authDomain": "local-flames-l3x0l.firebaseapp.com",
+  "messagingSenderId": "776693543479",
+  "projectId": "local-flames-l3x0l",
+  "projectNumber": "776693543479",
+  "storageBucket": "local-flames-l3x0l.firebasestorage.app",
+  "version": "2",
+  "firestoreDatabaseId": "rent-payment-db"
+}

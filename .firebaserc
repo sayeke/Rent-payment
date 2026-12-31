@@ -1,0 +1,6 @@
+{
+  "projects": {
+    "default": "local-flames-l3x0l",
+    "production": "local-flames-l3x0l"
+  }
+}
