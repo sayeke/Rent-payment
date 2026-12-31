@@ -13,8 +13,8 @@ import {
   Trash2,
   XCircle,
 } from 'lucide-react';
-import { computeTenantStatement } from '../../../shared/calculator';
-import { formatRm } from '../../../shared/money';
+import { computeDepositRedistribution, computeTenantStatement } from '../../../shared/calculator';
+import { formatCompactRm, formatRm } from '../../../shared/money';
 import type {
   BillItem,
   BillingCycle,
@@ -85,6 +85,8 @@ export function AdminReceiptsTab({
   const [confirmedRmInput, setConfirmedRmInput] = useState('');
   const [reviewNote, setReviewNote] = useState('');
   const [autoCreditDeposit, setAutoCreditDeposit] = useState(true);
+  const [splitDepositToHolders, setSplitDepositToHolders] = useState(true);
+  const [applyBillCreditToHolders, setApplyBillCreditToHolders] = useState(false);
 
   // Reject flow state
   const [rejectPanelOpen, setRejectPanelOpen] = useState(false);
@@ -234,6 +236,64 @@ export function AdminReceiptsTab({
     return remainingToCredit > 0 ? remainingToCredit : 0;
   }, [selectedSubmission, selectedStatement, depositTransactions]);
 
+  // Existing active deposit holders eligible to receive an equal split of a new tenant's deposit
+  const eligibleDepositRecipients = useMemo(() => {
+    if (!selectedSubmission) return [];
+    return tenants
+      .filter(
+        (t) =>
+          t.status === 'active' &&
+          t.id !== selectedSubmission.tenantId &&
+          t.depositBalanceSen > 0,
+      )
+      .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name));
+  }, [tenants, selectedSubmission]);
+
+  const depositSplitPreview = useMemo(() => {
+    if (
+      uncreditedDepositLineSen <= 0 ||
+      !autoCreditDeposit ||
+      !splitDepositToHolders ||
+      eligibleDepositRecipients.length === 0
+    ) {
+      return null;
+    }
+    const ids = eligibleDepositRecipients.map((t) => t.id);
+    const shares = computeDepositRedistribution(uncreditedDepositLineSen, ids);
+    const payerTenant = selectedSubmission ? tenantsById[selectedSubmission.tenantId] : null;
+    const payerBefore = payerTenant?.depositBalanceSen ?? 0;
+    const payerAfter = payerBefore + uncreditedDepositLineSen;
+    const rows = eligibleDepositRecipients.map((t) => {
+      const shareSen = shares[t.id] ?? 0;
+      return {
+        tenant: t,
+        beforeSen: t.depositBalanceSen,
+        shareSen,
+        afterSen: t.depositBalanceSen - shareSen,
+      };
+    });
+    const poolSen =
+      tenants
+        .filter((t) => t.status === 'active' || t.depositBalanceSen !== 0)
+        .reduce((sum, t) => sum + t.depositBalanceSen, 0);
+    return {
+      payerName: payerTenant?.name ?? selectedSubmission?.tenantName ?? 'New tenant',
+      payerBefore,
+      payerAfter,
+      rows,
+      firstShareSen: rows[0]?.shareSen ?? 0,
+      poolSen,
+    };
+  }, [
+    uncreditedDepositLineSen,
+    autoCreditDeposit,
+    splitDepositToHolders,
+    eligibleDepositRecipients,
+    selectedSubmission,
+    tenantsById,
+    tenants,
+  ]);
+
   // Reset form inputs when switching selected submission (or when private OCR hydrates)
   const selectedOcrAmountSen = selectedSubmission?.ocrResult?.amountSen ?? null;
   useEffect(() => {
@@ -245,6 +305,8 @@ export function AdminReceiptsTab({
     setRejectNote('');
     setReverseNote('');
     setAutoCreditDeposit(true);
+    setSplitDepositToHolders(true);
+    setApplyBillCreditToHolders(false);
 
     const remainingDue =
       selectedStatement?.balanceSen ?? selectedSubmission.ocrResult?.expectedDueSen ?? 0;
@@ -304,6 +366,11 @@ export function AdminReceiptsTab({
 
     setActionLoading(mode === 'CONFIRMED_FULL' ? 'confirm_full' : 'confirm_partial');
     try {
+      const shouldRedistribute =
+        uncreditedDepositLineSen > 0 &&
+        autoCreditDeposit &&
+        splitDepositToHolders &&
+        eligibleDepositRecipients.length > 0;
       await confirmSubmission(selectedSubmission.id, {
         mode,
         confirmedAmountSen: parsedConfirmedSen,
@@ -312,6 +379,11 @@ export function AdminReceiptsTab({
           uncreditedDepositLineSen > 0 && autoCreditDeposit
             ? uncreditedDepositLineSen
             : undefined,
+        redistributeDepositToTenantIds: shouldRedistribute
+          ? eligibleDepositRecipients.map((t) => t.id)
+          : undefined,
+        applyBillCreditToRecipients:
+          shouldRedistribute && applyBillCreditToHolders ? true : undefined,
       });
       await onRefreshSubmissions?.();
       setToast(
@@ -883,23 +955,115 @@ export function AdminReceiptsTab({
                         )}
                       </div>
 
-                      {/* Auto-Credit Deposit Counter Checkbox (when move-in deposit line exists) */}
+                      {/* Auto-Credit Deposit Counter + Equal Split Redistribution */}
                       {uncreditedDepositLineSen > 0 && (
-                        <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 text-xs text-emerald-900">
-                          <input
-                            type="checkbox"
-                            checked={autoCreditDeposit}
-                            onChange={(e) => setAutoCreditDeposit(e.target.checked)}
-                            className="mt-0.5 h-4 w-4 rounded border-emerald-400 accent-emerald-700"
-                          />
-                          <span>
-                            Auto-credit{' '}
-                            <strong className="tabular-money">
-                              {formatRm(uncreditedDepositLineSen)}
-                            </strong>{' '}
-                            to Deposit Counter on confirm
-                          </span>
-                        </label>
+                        <div className="space-y-2.5 rounded-lg border border-[#BBF7D0] bg-[#F0FDF4] p-3 text-xs text-[#14532D]">
+                          <label className="flex cursor-pointer items-start gap-2.5">
+                            <input
+                              type="checkbox"
+                              checked={autoCreditDeposit}
+                              onChange={(e) => setAutoCreditDeposit(e.target.checked)}
+                              className="mt-0.5 h-4 w-4 rounded accent-[#1F6F5C]"
+                            />
+                            <span>
+                              Credit{' '}
+                              <strong className="tabular-money">
+                                {formatRm(uncreditedDepositLineSen)}
+                              </strong>{' '}
+                              to {selectedSubmission.tenantName}&apos;s Deposit Counter
+                            </span>
+                          </label>
+
+                          {autoCreditDeposit && eligibleDepositRecipients.length > 0 && (
+                            <>
+                              <label className="flex cursor-pointer items-start gap-2.5 border-t border-[#BBF7D0]/80 pt-2">
+                                <input
+                                  type="checkbox"
+                                  checked={splitDepositToHolders}
+                                  onChange={(e) => setSplitDepositToHolders(e.target.checked)}
+                                  className="mt-0.5 h-4 w-4 rounded accent-[#1F6F5C]"
+                                />
+                                <span>
+                                  Split{' '}
+                                  <strong className="tabular-money">
+                                    {formatCompactRm(uncreditedDepositLineSen)}
+                                  </strong>{' '}
+                                  equally among {eligibleDepositRecipients.length} existing holder
+                                  {eligibleDepositRecipients.length === 1 ? '' : 's'} (
+                                  <strong className="tabular-money">
+                                    {formatCompactRm(
+                                      Math.floor(
+                                        uncreditedDepositLineSen /
+                                          eligibleDepositRecipients.length,
+                                      ),
+                                    )}
+                                  </strong>{' '}
+                                  each)
+                                </span>
+                              </label>
+
+                              {depositSplitPreview && (
+                                <>
+                                  <div className="space-y-1 rounded-md border border-[#BBF7D0] bg-white p-2.5 text-[11px] text-[#111111]">
+                                    <div className="flex items-center justify-between gap-2 tabular-money">
+                                      <span className="font-medium">
+                                        {depositSplitPreview.payerName} (new)
+                                      </span>
+                                      <span>
+                                        {formatRm(depositSplitPreview.payerBefore)} →{' '}
+                                        <strong>{formatRm(depositSplitPreview.payerAfter)}</strong>
+                                      </span>
+                                    </div>
+                                    {depositSplitPreview.rows.map((row) => (
+                                      <div
+                                        key={row.tenant.id}
+                                        className="flex items-center justify-between gap-2 tabular-money"
+                                      >
+                                        <span className="truncate font-medium">
+                                          {row.tenant.name}
+                                        </span>
+                                        <span className="shrink-0">
+                                          {formatRm(row.beforeSen)} →{' '}
+                                          <strong>{formatRm(row.afterSen)}</strong>{' '}
+                                          <span className="font-semibold text-[#1F6F5C]">
+                                            (Gets +{formatCompactRm(row.shareSen)})
+                                          </span>
+                                        </span>
+                                      </div>
+                                    ))}
+                                    <div className="flex items-center justify-between border-t border-[#F1F2F3] pt-1 text-[#5F6368] tabular-money">
+                                      <span>House deposit pool stays</span>
+                                      <span className="font-medium text-[#111111]">
+                                        {formatRm(depositSplitPreview.poolSen)}
+                                      </span>
+                                    </div>
+                                  </div>
+
+                                  <label className="flex cursor-pointer items-start gap-2 pt-0.5 text-[11px] text-[#14532D]">
+                                    <input
+                                      type="checkbox"
+                                      checked={applyBillCreditToHolders}
+                                      onChange={(e) =>
+                                        setApplyBillCreditToHolders(e.target.checked)
+                                      }
+                                      className="mt-0.5 h-3.5 w-3.5 rounded accent-[#1F6F5C]"
+                                    />
+                                    <span>
+                                      Also deduct{' '}
+                                      <strong className="tabular-money">
+                                        {formatCompactRm(depositSplitPreview.firstShareSen)}
+                                      </strong>{' '}
+                                      credit from their{' '}
+                                      {cyclesById[selectedSubmission.cycleId]?.label ??
+                                        selectedSubmission.cycleId}{' '}
+                                      bill
+                                    </span>
+                                  </label>
+                                </>
+                              )}
+                            </>
+                          )}
+                        </div>
                       )}
 
                       <div>

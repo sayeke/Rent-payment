@@ -114,6 +114,11 @@ export function suggestNextCycle(
     const now = new Date();
     year = now.getFullYear();
     monthIndex = now.getMonth();
+    // Fresh ledgers start in January 2027 instead of December 2026
+    if (year === 2026 && monthIndex === 11) {
+      year = 2027;
+      monthIndex = 0;
+    }
   }
 
   return buildCycleMetadata(year, monthIndex + 1, dueDayOfMonth);

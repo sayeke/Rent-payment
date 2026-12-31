@@ -10,7 +10,8 @@ import {
   UserPlus,
   Vault,
 } from 'lucide-react';
-import { formatRm } from '../../../shared/money';
+import { computeDepositRedistribution } from '../../../shared/calculator';
+import { formatCompactRm, formatRm } from '../../../shared/money';
 import type {
   BillingCycle,
   DepositTransaction,
@@ -22,6 +23,7 @@ import type {
 } from '../../../shared/types';
 import {
   applyMoveInPackage,
+  recordDepositBuyIn,
   recordDepositTransaction,
   updateHouseSettings,
 } from '../../lib/api';
@@ -120,6 +122,128 @@ export function AdminDepositsTab({
 
   // ---- Audit Log Tenant Filter ----
   const [logTenantFilter, setLogTenantFilter] = useState<string>('ALL');
+
+  // ---- Split New Tenant Deposit Modal State ----
+  const [buyInOpen, setBuyInOpen] = useState(false);
+  const [buyInPayerId, setBuyInPayerId] = useState('');
+  const [buyInAmountRm, setBuyInAmountRm] = useState('1050.00');
+  const [buyInRecipientIds, setBuyInRecipientIds] = useState<string[]>([]);
+  const [buyInApplyBillCredit, setBuyInApplyBillCredit] = useState(false);
+  const [buyInNote, setBuyInNote] = useState('');
+  const [savingBuyIn, setSavingBuyIn] = useState(false);
+  const [buyInError, setBuyInError] = useState<string | null>(null);
+
+  const payoutByTenantId = useMemo(() => {
+    const map: Record<string, { totalCreditSen: Sen; latest: DepositTransaction }> = {};
+    const sorted = [...depositTransactions].sort((a, b) =>
+      b.createdAt.localeCompare(a.createdAt),
+    );
+    for (const tx of sorted) {
+      if (tx.payoutCreditSen && tx.payoutCreditSen > 0) {
+        if (!map[tx.tenantId]) {
+          map[tx.tenantId] = { totalCreditSen: tx.payoutCreditSen, latest: tx };
+        } else {
+          map[tx.tenantId].totalCreditSen += tx.payoutCreditSen;
+        }
+      }
+    }
+    return map;
+  }, [depositTransactions]);
+
+  const openBuyInModal = () => {
+    const defaultPayer =
+      activeTenants.find((t) => t.depositBalanceSen === 0) ?? activeTenants[0] ?? null;
+    const payerId = defaultPayer?.id ?? '';
+    setBuyInPayerId(payerId);
+    const defaultAmountItem = (settings?.moveInFeeTemplate ?? []).find(
+      (i) => i.enabled && i.creditsDeposit,
+    );
+    setBuyInAmountRm(defaultAmountItem ? senToEditableRm(defaultAmountItem.amountSen) : '1050.00');
+    setBuyInRecipientIds(
+      activeTenants
+        .filter((t) => t.id !== payerId && t.depositBalanceSen > 0)
+        .map((t) => t.id),
+    );
+    setBuyInApplyBillCredit(false);
+    setBuyInNote('');
+    setBuyInError(null);
+    setBuyInOpen(true);
+  };
+
+  const handleBuyInPayerChange = (nextPayerId: string) => {
+    setBuyInPayerId(nextPayerId);
+    setBuyInRecipientIds(
+      activeTenants
+        .filter((t) => t.id !== nextPayerId && t.depositBalanceSen > 0)
+        .map((t) => t.id),
+    );
+  };
+
+  const buyInAmountSen = useMemo(() => parseRmInputToSen(buyInAmountRm, false), [buyInAmountRm]);
+
+  const buyInPreview = useMemo(() => {
+    if (!buyInPayerId || !buyInAmountSen || buyInAmountSen <= 0 || buyInRecipientIds.length === 0) {
+      return null;
+    }
+    const validIds = buyInRecipientIds.filter((id) => id !== buyInPayerId && tenantsById[id]);
+    if (validIds.length === 0) return null;
+    const shares = computeDepositRedistribution(buyInAmountSen, validIds);
+    const payer = tenantsById[buyInPayerId];
+    return {
+      payerName: payer?.name ?? 'New tenant',
+      payerBefore: payer?.depositBalanceSen ?? 0,
+      payerAfter: (payer?.depositBalanceSen ?? 0) + buyInAmountSen,
+      rows: validIds.map((id) => {
+        const t = tenantsById[id];
+        const shareSen = shares[id] ?? 0;
+        return {
+          tenant: t,
+          beforeSen: t.depositBalanceSen,
+          shareSen,
+          afterSen: t.depositBalanceSen - shareSen,
+        };
+      }),
+      firstShareSen: shares[validIds[0]] ?? 0,
+    };
+  }, [buyInPayerId, buyInAmountSen, buyInRecipientIds, tenantsById]);
+
+  const handleSaveBuyIn = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBuyInError(null);
+    if (!buyInPayerId) {
+      setBuyInError('Select the new tenant who paid the deposit.');
+      return;
+    }
+    if (!buyInAmountSen || buyInAmountSen <= 0) {
+      setBuyInError('Enter a valid deposit amount greater than RM 0.00.');
+      return;
+    }
+    const recipients = buyInRecipientIds.filter((id) => id !== buyInPayerId);
+    if (recipients.length === 0) {
+      setBuyInError('Select at least one existing deposit holder to split with.');
+      return;
+    }
+
+    setSavingBuyIn(true);
+    try {
+      await recordDepositBuyIn({
+        payerTenantId: buyInPayerId,
+        amountSen: buyInAmountSen,
+        recipientTenantIds: recipients,
+        cycleId: activeCycle?.id ?? null,
+        applyBillCreditToRecipients: buyInApplyBillCredit && Boolean(activeCycle),
+        note: buyInNote.trim() || undefined,
+      });
+      setBuyInOpen(false);
+      setToast(
+        `Split ${formatRm(buyInAmountSen)} deposit from ${tenantsById[buyInPayerId]?.name ?? 'new tenant'} across ${recipients.length} existing holder(s).`,
+      );
+    } catch (err) {
+      setBuyInError(extractErrorMessage(err, 'Failed to split deposit.'));
+    } finally {
+      setSavingBuyIn(false);
+    }
+  };
 
   useEffect(() => {
     if (!settings?.moveInFeeTemplate) return;
@@ -357,15 +481,26 @@ export function AdminDepositsTab({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => openTxModal()}
-            disabled={sortedTenants.length === 0}
-            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-zinc-900 px-3.5 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-50"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            <span>Add / Deduct / Refund</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={openBuyInModal}
+              disabled={activeTenants.length < 2}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-md border border-[#1F6F5C] bg-[#ECFDF5] px-3 text-xs font-medium text-[#14532D] hover:bg-[#DCFCE7] disabled:opacity-50"
+            >
+              <UserPlus className="h-3.5 w-3.5" />
+              <span>Split New Tenant Deposit</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => openTxModal()}
+              disabled={sortedTenants.length === 0}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-md bg-[#111111] px-3.5 text-xs font-medium text-white hover:bg-[#27272A] disabled:opacity-50"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>Add / Deduct / Refund</span>
+            </button>
+          </div>
         </div>
 
         <div className="p-4 sm:p-5">
@@ -375,25 +510,37 @@ export function AdminDepositsTab({
             </p>
           ) : (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {depositHolders.map((tenant) => (
+              {depositHolders.map((tenant) => {
+                const payout = payoutByTenantId[tenant.id];
+                return (
                 <div
                   key={tenant.id}
-                  className="flex flex-col justify-between rounded-xl border border-zinc-200 bg-zinc-50/50 p-3.5"
+                  className="flex flex-col justify-between rounded-lg border border-[#E8E8E8] bg-[#F9FAFB]/70 p-3.5"
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <p className="text-sm font-semibold text-zinc-900">{tenant.name}</p>
-                      <p className="text-[11px] text-zinc-500">
-                        {tenant.isHouseLead
-                          ? 'House Lead'
-                          : tenant.status === 'moved_out'
-                            ? 'Moved out'
-                            : tenant.roomLabel || 'Active tenant'}
-                      </p>
+                  <div>
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="text-sm font-semibold text-[#111111]">{tenant.name}</p>
+                        <p className="text-[11px] text-[#5F6368]">
+                          {tenant.isHouseLead
+                            ? 'Admin'
+                            : tenant.status === 'moved_out'
+                              ? 'Moved out'
+                              : tenant.roomLabel || 'Active tenant'}
+                        </p>
+                      </div>
+                      <span className="text-base font-semibold text-[#111111] tabular-money">
+                        <MoneyText sen={tenant.depositBalanceSen} />
+                      </span>
                     </div>
-                    <span className="text-base font-semibold text-zinc-900 tabular-money">
-                      <MoneyText sen={tenant.depositBalanceSen} />
-                    </span>
+                    {payout && (
+                      <p className="mt-1.5 text-xs font-medium text-[#1F6F5C] tabular-money">
+                        Gets +<MoneyText sen={payout.totalCreditSen} />
+                        {payout.latest.sourceDepositTotalSen && payout.latest.splitCount
+                          ? ` (${formatCompactRm(payout.latest.sourceDepositTotalSen)} ÷ ${payout.latest.splitCount}${payout.latest.sourceTenantName ? ` from ${payout.latest.sourceTenantName}` : ''})`
+                          : ''}
+                      </p>
+                    )}
                   </div>
 
                   <div className="mt-3 flex items-center gap-1.5 border-t border-zinc-200/70 pt-2.5">
@@ -414,13 +561,14 @@ export function AdminDepositsTab({
                     <button
                       type="button"
                       onClick={() => openTxModal(tenant.id, 'REFUND')}
-                      className="min-h-[32px] flex-1 rounded-lg border border-zinc-200 bg-white px-2 text-xs font-medium text-zinc-700 hover:bg-zinc-50"
+                      className="min-h-[32px] flex-1 rounded-md border border-[#E8E8E8] bg-white px-2 text-xs font-medium text-[#111111] hover:bg-[#F4F5F6]"
                     >
                       Refund
                     </button>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
@@ -507,7 +655,7 @@ export function AdminDepositsTab({
                     }`}
                     title="Toggle whether paying this item credits the tenant's Deposit Counter"
                   >
-                    {row.creditsDeposit ? 'Credits Deposit ✓' : 'Fee Only'}
+                    {row.creditsDeposit ? 'Credits Deposit' : 'Fee Only'}
                   </button>
 
                   <button
@@ -587,14 +735,22 @@ export function AdminDepositsTab({
               >
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-sm font-medium text-zinc-900">
+                    <span className="text-sm font-medium text-[#111111]">
                       {tenantsById[tx.tenantId]?.name ?? 'Housemate'}
                     </span>
-                    <span className="rounded-md bg-zinc-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-zinc-600">
+                    <span className="rounded bg-[#F3F4F6] px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[#374151]">
                       {tx.type.replace(/_/g, ' ')}
                     </span>
-                    <span className="text-xs text-zinc-600">{tx.label}</span>
+                    <span className="text-xs text-[#5F6368]">{tx.label}</span>
                   </div>
+                  {tx.payoutCreditSen && tx.payoutCreditSen > 0 && (
+                    <p className="mt-0.5 text-xs font-medium text-[#1F6F5C] tabular-money">
+                      Gets +<MoneyText sen={tx.payoutCreditSen} />
+                      {tx.sourceDepositTotalSen && tx.splitCount
+                        ? ` (${formatCompactRm(tx.sourceDepositTotalSen)} ÷ ${tx.splitCount}${tx.sourceTenantName ? ` from ${tx.sourceTenantName}` : ''})`
+                        : ''}
+                    </p>
+                  )}
                   <p className="mt-0.5 text-[11px] text-zinc-400">
                     {formatDateTime(tx.createdAt)}
                     {tx.note ? ` · ${tx.note}` : ''}
@@ -843,10 +999,191 @@ export function AdminDepositsTab({
             <button
               type="submit"
               disabled={applyingPkg}
-              className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-zinc-900 px-4 text-sm font-medium text-white hover:bg-zinc-800 disabled:opacity-50"
+              className="inline-flex min-h-[42px] items-center gap-2 rounded-md bg-[#111111] px-4 text-sm font-medium text-white hover:bg-[#27272A] disabled:opacity-50"
             >
               {applyingPkg && <Loader2 className="h-4 w-4 animate-spin" />}
               <span>{applyingPkg ? 'Applying...' : 'Add to Monthly Bill'}</span>
+            </button>
+          </div>
+        </form>
+      </ModalSheet>
+
+      {/* Modal: Split New Tenant Deposit Among Existing Holders */}
+      <ModalSheet
+        open={buyInOpen}
+        onClose={() => setBuyInOpen(false)}
+        title="Split New Tenant Deposit"
+        subtitle="Credit a new housemate's deposit and divide it equally among existing deposit holders."
+        maxWidthClass="sm:max-w-lg"
+      >
+        <form onSubmit={handleSaveBuyIn} className="space-y-4">
+          {buyInError && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-md border border-[#FECACA] bg-[#FEE2E2] px-3 py-2 text-xs text-[#991B1B]"
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{buyInError}</span>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label htmlFor="buyin-payer" className="block text-xs font-medium text-[#111111]">
+                New Tenant Who Paid
+              </label>
+              <select
+                id="buyin-payer"
+                value={buyInPayerId}
+                onChange={(e) => handleBuyInPayerChange(e.target.value)}
+                className="mt-1.5 min-h-[40px] w-full rounded-md border border-[#D1D5DB] bg-white px-3 text-sm text-[#111111] focus:border-[#1F6F5C] focus:outline-none"
+              >
+                {activeTenants.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name} (Held: {formatRm(t.depositBalanceSen)})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label htmlFor="buyin-amount" className="block text-xs font-medium text-[#111111]">
+                Deposit Paid (RM)
+              </label>
+              <div className="relative mt-1.5">
+                <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs text-[#5F6368]">
+                  RM
+                </span>
+                <input
+                  id="buyin-amount"
+                  type="text"
+                  inputMode="decimal"
+                  value={buyInAmountRm}
+                  onChange={(e) => setBuyInAmountRm(e.target.value)}
+                  placeholder="1050.00"
+                  required
+                  className="min-h-[40px] w-full rounded-md border border-[#D1D5DB] pl-9 pr-3 text-sm font-medium tabular-money focus:border-[#1F6F5C] focus:outline-none"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <p className="text-xs font-medium text-[#111111]">
+              Split Equally Among Existing Deposit Holders
+            </p>
+            <div className="mt-2 divide-y divide-[#F1F2F3] rounded-md border border-[#E8E8E8]">
+              {activeTenants
+                .filter((t) => t.id !== buyInPayerId)
+                .map((t) => {
+                  const checked = buyInRecipientIds.includes(t.id);
+                  return (
+                    <label
+                      key={t.id}
+                      className="flex cursor-pointer items-center justify-between gap-3 px-3 py-2.5 text-xs hover:bg-[#F9FAFB]"
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() =>
+                            setBuyInRecipientIds((prev) =>
+                              prev.includes(t.id)
+                                ? prev.filter((id) => id !== t.id)
+                                : [...prev, t.id],
+                            )
+                          }
+                          className="h-4 w-4 rounded accent-[#1F6F5C]"
+                        />
+                        <span className="font-medium text-[#111111]">{t.name}</span>
+                        {t.isHouseLead && (
+                          <span className="rounded bg-[#F3F4F6] px-1.5 py-0.5 text-[11px] font-medium text-[#374151]">
+                            Admin
+                          </span>
+                        )}
+                      </span>
+                      <span className="text-[#5F6368] tabular-money">
+                        Held {formatRm(t.depositBalanceSen)}
+                      </span>
+                    </label>
+                  );
+                })}
+            </div>
+          </div>
+
+          {buyInPreview && (
+            <div className="space-y-1.5 rounded-md border border-[#BBF7D0] bg-[#F0FDF4] p-3 text-xs text-[#111111]">
+              <div className="flex items-center justify-between gap-2 tabular-money">
+                <span className="font-medium">{buyInPreview.payerName} (new)</span>
+                <span>
+                  {formatRm(buyInPreview.payerBefore)} →{' '}
+                  <strong>{formatRm(buyInPreview.payerAfter)}</strong>
+                </span>
+              </div>
+              {buyInPreview.rows.map((row) => (
+                <div
+                  key={row.tenant.id}
+                  className="flex items-center justify-between gap-2 tabular-money"
+                >
+                  <span className="font-medium">{row.tenant.name}</span>
+                  <span>
+                    {formatRm(row.beforeSen)} → <strong>{formatRm(row.afterSen)}</strong>{' '}
+                    <span className="font-semibold text-[#1F6F5C]">
+                      (Gets +{formatCompactRm(row.shareSen)})
+                    </span>
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {activeCycle && buyInPreview && (
+            <label className="flex cursor-pointer items-start gap-2.5 text-xs text-[#111111]">
+              <input
+                type="checkbox"
+                checked={buyInApplyBillCredit}
+                onChange={(e) => setBuyInApplyBillCredit(e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded accent-[#1F6F5C]"
+              />
+              <span>
+                Also deduct{' '}
+                <strong className="tabular-money">
+                  {formatCompactRm(buyInPreview.firstShareSen)}
+                </strong>{' '}
+                credit from their {activeCycle.label} bill
+              </span>
+            </label>
+          )}
+
+          <div>
+            <label htmlFor="buyin-note" className="block text-xs font-medium text-[#111111]">
+              Note (Optional)
+            </label>
+            <input
+              id="buyin-note"
+              type="text"
+              value={buyInNote}
+              onChange={(e) => setBuyInNote(e.target.value)}
+              placeholder="e.g. Deposit split when Albar moved in"
+              className="mt-1.5 min-h-[40px] w-full rounded-md border border-[#D1D5DB] px-3 text-sm text-[#111111] focus:border-[#1F6F5C] focus:outline-none"
+            />
+          </div>
+
+          <div className="flex justify-end gap-2 border-t border-[#E8E8E8] pt-3">
+            <button
+              type="button"
+              onClick={() => setBuyInOpen(false)}
+              className="min-h-[40px] rounded-md border border-[#D1D5DB] px-4 text-sm font-medium text-[#111111] hover:bg-[#F4F5F6]"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={savingBuyIn || !buyInPreview}
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-md bg-[#111111] px-4 text-sm font-medium text-white hover:bg-[#27272A] disabled:opacity-50"
+            >
+              {savingBuyIn && <Loader2 className="h-4 w-4 animate-spin" />}
+              <span>{savingBuyIn ? 'Splitting...' : 'Confirm Deposit Split'}</span>
             </button>
           </div>
         </form>

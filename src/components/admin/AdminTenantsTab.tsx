@@ -1,15 +1,11 @@
 import { useMemo, useState } from 'react';
 import {
   AlertCircle,
-  Check,
   CheckCircle2,
-  Copy,
   Edit3,
   ExternalLink,
-  KeyRound,
   Loader2,
   Plus,
-  RefreshCw,
   RotateCcw,
   UserMinus,
   Users,
@@ -24,11 +20,11 @@ import type {
 } from '../../../shared/types';
 import {
   createTenant,
-  rotateTenantToken,
   updateTenant,
 } from '../../lib/api';
 import { ModalSheet } from '../shared/ModalSheet';
 import { MoneyText } from '../shared/MoneyText';
+import { getTenantSlug } from '../shared/tenantSlug';
 import { MoveOutModal } from './MoveOutModal';
 import {
   extractErrorMessage,
@@ -51,14 +47,12 @@ export interface AdminTenantsTabProps {
 export function AdminTenantsTab({
   adminTenants,
   liveTenants,
-  loadingTenants,
   activeCycle,
   overview,
   settings,
   onRefreshAdminTenants,
 }: AdminTenantsTabProps) {
   const [statusTab, setStatusTab] = useState<'active' | 'moved_out'>('active');
-  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [pageError, setPageError] = useState<string | null>(null);
@@ -212,7 +206,7 @@ export function AdminTenantsTab({
                 }))
               : undefined,
         });
-        setToast(`Added ${name.trim()} and generated their personal portal link.`);
+        setToast(`Added ${name.trim()} to the house ledger.`);
       }
 
       await onRefreshAdminTenants();
@@ -224,50 +218,14 @@ export function AdminTenantsTab({
     }
   };
 
-  const handleCopyLink = async (tenant: AdminTenantWithToken) => {
-    if (!tenant.accessToken) return;
-    const personalUrl = `${window.location.origin}/t/${tenant.accessToken}`;
-    try {
-      await navigator.clipboard.writeText(personalUrl);
-      setCopiedId(tenant.id);
-      window.setTimeout(() => {
-        setCopiedId((curr) => (curr === tenant.id ? null : curr));
-      }, 2400);
-    } catch {
-      window.prompt(`Copy personal link for ${tenant.name}:`, personalUrl);
-    }
-  };
-
-  const handleRotateToken = async (tenant: AdminTenantWithToken) => {
-    if (
-      !window.confirm(
-        `Generate a new personal link for ${tenant.name}? Their old link will stop working immediately.`,
-      )
-    ) {
-      return;
-    }
-    setBusyId(`rotate-${tenant.id}`);
-    setPageError(null);
-    try {
-      await rotateTenantToken(tenant.id);
-      await onRefreshAdminTenants();
-      setToast(`Rotated personal link for ${tenant.name}.`);
-    } catch (err) {
-      setPageError(extractErrorMessage(err, 'Failed to rotate personal link.'));
-    } finally {
-      setBusyId(null);
-    }
-  };
-
   const handleRestoreTenant = async (tenant: AdminTenantWithToken) => {
     if (!window.confirm(`Restore ${tenant.name} to Active housemates?`)) return;
     setBusyId(`restore-${tenant.id}`);
     setPageError(null);
     try {
       await updateTenant(tenant.id, { status: 'active', moveOutDate: null });
-      await rotateTenantToken(tenant.id);
       await onRefreshAdminTenants();
-      setToast(`Restored ${tenant.name} and generated a fresh personal link.`);
+      setToast(`Restored ${tenant.name} to active housemates.`);
     } catch (err) {
       setPageError(extractErrorMessage(err, 'Failed to restore tenant.'));
     } finally {
@@ -339,18 +297,8 @@ export function AdminTenantsTab({
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => void onRefreshAdminTenants()}
-            disabled={loadingTenants}
-            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50"
-            title="Refresh personal links"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${loadingTenants ? 'animate-spin' : ''}`} />
-            <span className="hidden sm:inline">Refresh Links</span>
-          </button>
-          <button
-            type="button"
             onClick={openAddModal}
-            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-zinc-900 px-3.5 text-xs font-medium text-white hover:bg-zinc-800"
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-md bg-[#111111] px-3.5 text-xs font-medium text-white hover:bg-[#27272A]"
           >
             <Plus className="h-3.5 w-3.5" />
             <span>Add Tenant</span>
@@ -367,23 +315,19 @@ export function AdminTenantsTab({
           </p>
           <p className="mt-1 text-xs text-zinc-500">
             {statusTab === 'active'
-              ? 'Add your housemates to set room rents, deposits, and personal upload links.'
+              ? 'Add your housemates to set room rents and deposits.'
               : 'Archived tenants appear here after move-out settlement.'}
           </p>
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
           {visibleList.map((tenant) => {
-            const personalUrl = tenant.accessToken
-              ? `${window.location.origin}/t/${tenant.accessToken}`
-              : '';
-            const isCopied = copiedId === tenant.id;
-            const isRotating = busyId === `rotate-${tenant.id}`;
+            const tenantPageUrl = `/tenant/${getTenantSlug(tenant, mergedTenants)}`;
 
             return (
               <article
                 key={tenant.id}
-                className="flex flex-col justify-between rounded-xl border border-zinc-200 bg-white p-4"
+                className="flex flex-col justify-between rounded-lg border border-[#E8E8E8] bg-white p-4"
               >
                 <div>
                   <div className="flex items-start justify-between gap-2">
@@ -400,8 +344,8 @@ export function AdminTenantsTab({
                       </div>
                       <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                         {tenant.isHouseLead && (
-                          <span className="rounded-md border border-zinc-200 bg-zinc-50 px-2 py-0.5 text-[11px] font-medium text-zinc-700">
-                            House Lead · Self-Settled
+                          <span className="rounded bg-[#F3F4F6] px-2 py-0.5 text-[11px] font-medium text-[#374151]">
+                            Admin · Self-Settled
                           </span>
                         )}
                         {tenant.includeInDefaultSplits && tenant.status === 'active' && (
@@ -449,81 +393,35 @@ export function AdminTenantsTab({
                   </div>
                 </div>
 
-                {/* Personal Link & Lifecycle Actions */}
-                <div className="mt-4 space-y-2 border-t border-zinc-100 pt-3">
+                {/* Tenant Page & Lifecycle Actions */}
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[#F1F2F3] pt-3">
                   {tenant.status === 'active' ? (
                     <>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => handleCopyLink(tenant)}
-                          disabled={!personalUrl}
-                          className={`inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors disabled:opacity-50 ${
-                            isCopied
-                              ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                              : 'border-zinc-900 bg-zinc-900 text-white hover:bg-zinc-800'
-                          }`}
-                        >
-                          {isCopied ? (
-                            <>
-                              <Check className="h-3.5 w-3.5" />
-                              <span>Copied ✓</span>
-                            </>
-                          ) : (
-                            <>
-                              <Copy className="h-3.5 w-3.5" />
-                              <span>Copy Personal Link</span>
-                            </>
-                          )}
-                        </button>
+                      <a
+                        href={tenantPageUrl}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-md border border-[#D1D5DB] bg-white px-3 text-xs font-medium text-[#111111] hover:bg-[#F4F5F6]"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5 text-[#5F6368]" />
+                        <span>Open Tenant Page</span>
+                      </a>
 
-                        {personalUrl && (
-                          <a
-                            href={personalUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900"
-                            title={`Open ${tenant.name}'s portal`}
-                            aria-label={`Open ${tenant.name}'s portal`}
-                          >
-                            <ExternalLink className="h-4 w-4" />
-                          </a>
-                        )}
-                      </div>
-
-                      <div className="flex items-center justify-between gap-2 pt-0.5">
-                        <button
-                          type="button"
-                          onClick={() => handleRotateToken(tenant)}
-                          disabled={isRotating}
-                          className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 disabled:opacity-50"
-                        >
-                          {isRotating ? (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                          ) : (
-                            <KeyRound className="h-3.5 w-3.5" />
-                          )}
-                          <span>Rotate Link</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => setMoveOutTarget(tenant)}
-                          className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-rose-700 hover:bg-rose-50"
-                        >
-                          <UserMinus className="h-3.5 w-3.5" />
-                          <span>Move-Out Settlement</span>
-                        </button>
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setMoveOutTarget(tenant)}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-[#991B1B] hover:bg-[#FEE2E2]/60"
+                      >
+                        <UserMinus className="h-3.5 w-3.5" />
+                        <span>Move-Out Settlement</span>
+                      </button>
                     </>
                   ) : (
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs text-zinc-500">Personal link deactivated</span>
+                    <>
+                      <span className="text-xs text-[#5F6368]">Moved out</span>
                       <button
                         type="button"
                         onClick={() => handleRestoreTenant(tenant)}
                         disabled={busyId === `restore-${tenant.id}`}
-                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 text-xs font-medium text-zinc-700 hover:bg-zinc-50"
+                        className="inline-flex h-9 items-center gap-1.5 rounded-md border border-[#D1D5DB] bg-white px-3 text-xs font-medium text-[#111111] hover:bg-[#F4F5F6]"
                       >
                         {busyId === `restore-${tenant.id}` ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -532,7 +430,7 @@ export function AdminTenantsTab({
                         )}
                         <span>Restore Active</span>
                       </button>
-                    </div>
+                    </>
                   )}
                 </div>
               </article>
@@ -549,7 +447,7 @@ export function AdminTenantsTab({
         subtitle={
           editingTenant
             ? 'Update monthly base rent, split preferences, or room details.'
-            : 'Generates a zero-PIN personal receipt upload link automatically.'
+            : 'Housemates will appear on the shared house page right away.'
         }
         maxWidthClass="sm:max-w-lg"
       >
@@ -678,7 +576,7 @@ export function AdminTenantsTab({
                 className="mt-0.5 h-4 w-4 rounded border-zinc-300 accent-zinc-900"
               />
               <span>
-                <strong className="font-semibold">House Lead (Self-Settled)</strong>
+                <strong className="font-semibold">Admin (Self-Settled)</strong>
                 <span className="block text-[11px] text-zinc-500">
                   Counts toward bill denominators, but excluded from Unpaid / Outstanding KPIs.
                 </span>

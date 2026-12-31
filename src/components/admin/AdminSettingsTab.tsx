@@ -391,7 +391,7 @@ export function AdminSettingsTab({ settings, onSettingsUpdated }: AdminSettingsT
                 type="text"
                 value={houseName}
                 onChange={(e) => setHouseName(e.target.value)}
-                placeholder="House Ledger"
+                placeholder="C-20-24"
                 required
                 className="mt-1.5 min-h-[42px] w-full rounded-xl border border-zinc-200 px-3 text-sm text-zinc-900 focus:border-zinc-900 focus:outline-none"
               />

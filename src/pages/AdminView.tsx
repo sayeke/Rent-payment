@@ -40,6 +40,7 @@ import {
 } from '../lib/api';
 import type { HouseDataState } from '../lib/useHouseData';
 import { ModalSheet } from '../components/shared/ModalSheet';
+import { HouseLogo } from '../components/shared/HouseLogo';
 import { AdminOverviewTab } from '../components/admin/AdminOverviewTab';
 import { AdminBillsTab } from '../components/admin/AdminBillsTab';
 import { AdminReceiptsTab } from '../components/admin/AdminReceiptsTab';
@@ -377,11 +378,11 @@ export function AdminView({ data, subPath, onNavigate }: AdminViewProps) {
       <main className="flex min-h-dvh items-center justify-center bg-[#FAFAFA] px-4 py-10">
         <div className="w-full max-w-sm space-y-6 rounded-2xl border border-zinc-200 bg-white p-7">
           <div className="space-y-1.5 text-center">
-            <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl border border-zinc-200 bg-zinc-50 text-zinc-900">
-              <Home className="h-5 w-5" />
+            <div className="mx-auto flex justify-center">
+              <HouseLogo size={42} />
             </div>
             <h1 className="pt-1 text-lg font-semibold tracking-tight text-zinc-900">
-              {data.settings?.houseName || 'House Ledger'}
+              {data.settings?.houseName || 'C-20-24'}
             </h1>
             <p className="text-xs text-zinc-500">
               Admin sign-in to manage monthly bills, deposits, and receipt verification.
@@ -520,7 +521,7 @@ export function AdminView({ data, subPath, onNavigate }: AdminViewProps) {
     overview: 'Overview',
     bills: 'Bills & Splits',
     receipts: 'Receipt Verification',
-    tenants: 'Tenants & Links',
+    tenants: 'Tenants',
     deposits: 'Deposits & Move-In',
     settings: 'Settings',
   };
@@ -551,12 +552,10 @@ export function AdminView({ data, subPath, onNavigate }: AdminViewProps) {
       {/* Desktop 220px Left Hairline Sidebar */}
       <aside className="hidden md:flex md:w-[220px] md:shrink-0 md:flex-col md:border-r md:border-zinc-200 md:bg-white md:sticky md:top-0 md:h-dvh">
         <div className="flex items-center gap-2.5 border-b border-zinc-100 px-4 py-4">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-zinc-200 bg-zinc-50 text-zinc-900">
-            <Home className="h-4 w-4" />
-          </div>
+          <HouseLogo size={28} />
           <div className="min-w-0">
             <p className="truncate text-sm font-semibold tracking-tight text-zinc-900">
-              {data.settings?.houseName || 'House Ledger'}
+              {data.settings?.houseName || 'C-20-24'}
             </p>
             <p className="text-[11px] text-zinc-400">Admin Console</p>
           </div>
@@ -645,7 +644,7 @@ export function AdminView({ data, subPath, onNavigate }: AdminViewProps) {
           <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2.5 px-4 py-3 sm:px-6">
             <div className="min-w-0">
               <p className="text-[11px] font-medium text-zinc-400 md:hidden">
-                {data.settings?.houseName || 'House Ledger'} · Admin
+                {data.settings?.houseName || 'C-20-24'} · Admin
               </p>
               <h1 className="truncate text-sm font-semibold tracking-tight text-zinc-900 sm:text-base">
                 {tabTitles[activeTab]}
@@ -689,12 +688,19 @@ export function AdminView({ data, subPath, onNavigate }: AdminViewProps) {
           {activeTab === 'overview' && (
             <AdminOverviewTab
               activeCycle={activeCycle}
+              allCycles={sortedCycles}
               overview={overview}
               tenants={data.tenants}
+              billItems={data.billItems}
+              depositTransactions={data.depositTransactions}
               submissions={effectiveSubmissions}
               onJumpToReceipts={handleJumpToReceipts}
               onJumpToMiscAdjust={handleJumpToMiscAdjust}
               onOpenNewMonth={() => setNewMonthModalOpen(true)}
+              onCycleDeleted={(deletedId) => {
+                const next = sortedCycles.find((c) => c.id !== deletedId);
+                setSelectedCycleId(next ? next.id : null);
+              }}
             />
           )}
 
@@ -837,7 +843,7 @@ export function AdminView({ data, subPath, onNavigate }: AdminViewProps) {
             }`}
           >
             <Users className="h-4 w-4" />
-            <span>Tenants &amp; Personal Links</span>
+            <span>Tenants</span>
           </button>
 
           <button

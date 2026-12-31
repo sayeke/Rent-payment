@@ -150,7 +150,7 @@ export function MoveOutModal({
       title={completedResult ? 'Move-Out Finalized' : `Move-Out Settlement — ${tenant.name}`}
       subtitle={
         completedResult
-          ? `${tenant.name} has been archived and their personal link has been deactivated.`
+          ? `${tenant.name} has been archived under Moved-Out.`
           : `Settle deposit against ${activeCycle?.label ?? 'current'} balance and any move-out deductions.`
       }
       maxWidthClass="sm:max-w-lg"
@@ -392,9 +392,9 @@ export function MoveOutModal({
             </div>
           )}
 
-          <p className="text-xs text-zinc-500">
-            Finalizing records deposit deductions/refunds, archives {tenant.name} under Moved-Out,
-            and revokes their personal upload link.
+          <p className="text-xs text-[#5F6368]">
+            Finalizing records deposit deductions/refunds and archives {tenant.name} under
+            Moved-Out.
           </p>
 
           <div className="flex flex-wrap items-center justify-end gap-2 border-t border-zinc-100 pt-4">

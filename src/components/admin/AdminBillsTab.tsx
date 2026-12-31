@@ -887,7 +887,7 @@ export function AdminBillsTab({
           {/* This Month's Applied Fixed Bill Instances */}
           {fixedMonthBills.length > 0 && (
             <div className="space-y-2">
-              <p className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+              <p className="text-xs font-medium text-[#5F6368]">
                 Active in {activeCycle.label}
               </p>
               <div className="divide-y divide-zinc-100 rounded-xl border border-zinc-200 bg-zinc-50/40">
@@ -1321,8 +1321,8 @@ export function AdminBillsTab({
                         </span>
                       )}
                       {tenant?.isHouseLead && (
-                        <span className="rounded border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 text-[10px] font-medium text-zinc-600">
-                          House Lead
+                        <span className="rounded bg-[#F3F4F6] px-1.5 py-0.5 text-[11px] font-medium text-[#374151]">
+                          Admin
                         </span>
                       )}
                     </div>
@@ -1983,7 +1983,7 @@ export function AdminBillsTab({
                 {activeTenants.map((t) => (
                   <option key={t.id} value={t.id}>
                     {t.name}
-                    {t.isHouseLead ? ' (House Lead)' : ''}
+                    {t.isHouseLead ? ' (Admin)' : ''}
                   </option>
                 ))}
               </select>
