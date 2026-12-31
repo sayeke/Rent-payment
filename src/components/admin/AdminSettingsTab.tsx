@@ -239,7 +239,7 @@ export function AdminSettingsTab({ settings, onSettingsUpdated }: AdminSettingsT
   };
 
   const handleDeleteQr = async () => {
-    if (!window.confirm('Remove the uploaded DuitNow QR image from How to Pay?')) return;
+    if (!window.confirm('Remove the uploaded DuitNow QR image from Bank num / QR?')) return;
     setDeletingQr(true);
     setError(null);
     setToast(null);
@@ -295,8 +295,8 @@ export function AdminSettingsTab({ settings, onSettingsUpdated }: AdminSettingsT
             <div>
               <h2 className="text-sm font-semibold text-zinc-900">DuitNow QR Code</h2>
               <p className="text-xs text-zinc-500">
-                Displayed inside &quot;How to Pay&quot; so housemates can save and scan in their
-                banking app
+                Displayed inside &quot;Bank num / QR&quot; so housemates can save and scan in
+                their banking app
               </p>
             </div>
           </div>
@@ -453,8 +453,8 @@ export function AdminSettingsTab({ settings, onSettingsUpdated }: AdminSettingsT
               Bank Details &amp; Receipt Scanner Verification
             </h2>
             <p className="mt-0.5 text-xs text-zinc-500">
-              Shown to housemates on &quot;How to Pay&quot; and matched automatically when scanning
-              uploaded transfer receipts
+              Shown to housemates on &quot;Bank num / QR&quot; and matched automatically when
+              scanning uploaded transfer receipts
             </p>
           </div>
 

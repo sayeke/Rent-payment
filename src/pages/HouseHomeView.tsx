@@ -217,7 +217,7 @@ export function HouseHomeView({ data, onNavigate }: HouseHomeViewProps) {
                 className="inline-flex h-9 items-center gap-1.5 rounded-md bg-[#111111] px-3 text-xs font-medium text-white hover:bg-[#27272A] sm:text-[13px]"
               >
                 <QrCode className="h-3.5 w-3.5" />
-                <span>How to Pay</span>
+                <span>Bank num / QR</span>
               </button>
             )}
 

@@ -69,7 +69,7 @@ export function TenantView({ tenantId, legacyToken, data, onNavigate }: TenantVi
 
   const [activeTab, setActiveTab] = useState<TenantTab>('month');
   const [selectedCycleId, setSelectedCycleId] = useState<CycleId>('');
-  const [showHouseSection, setShowHouseSection] = useState(true);
+  const [showHouseSection, setShowHouseSection] = useState(false);
 
   const [paySheetOpen, setPaySheetOpen] = useState(false);
   const [uploadSheetOpen, setUploadSheetOpen] = useState(false);

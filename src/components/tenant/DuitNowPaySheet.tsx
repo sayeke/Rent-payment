@@ -206,8 +206,8 @@ export function DuitNowPaySheet({
     <ModalSheet
       open={open}
       onClose={onClose}
-      title="How to Pay"
-      subtitle={`${settings.houseName} · DuitNow QR & Bank Transfer`}
+      title="Bank num / QR"
+      subtitle={`${settings.houseName} · Bank Transfer & DuitNow QR`}
       maxWidthClass="sm:max-w-md"
     >
       <div className="space-y-4">
@@ -258,7 +258,9 @@ export function DuitNowPaySheet({
                 </span>
                 <div className="min-w-0 space-y-1">
                   <p className="text-sm font-semibold text-[#111111]">
-                    Payment details not configured yet
+                    {settings.hasDuitNowQr
+                      ? 'DuitNow QR is uploaded (loading details…)'
+                      : 'Payment details not configured yet'}
                   </p>
                   <p className="text-xs leading-relaxed text-[#5F6368]">
                     Ask the house admin to add bank transfer details or upload a DuitNow QR code in

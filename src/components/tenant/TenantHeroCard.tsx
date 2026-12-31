@@ -241,7 +241,9 @@ export function TenantHeroCard({
           >
             <Upload className="h-4 w-4" />
             <span>
-              {statement.balanceSen > 0 ? 'Upload Receipt (PNG / PDF)' : 'Upload Another Receipt'}
+              {statement.balanceSen > 0
+                ? 'Upload Receipt(s) (PNG / PDF)'
+                : 'Upload Another Receipt'}
             </span>
           </button>
 
@@ -251,7 +253,7 @@ export function TenantHeroCard({
             className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl border border-[#E4E4E7] bg-white px-4 text-sm font-medium text-[#18181B] transition-colors hover:bg-[#F4F4F5] sm:w-auto"
           >
             <QrCode className="h-4 w-4 text-zinc-600" />
-            <span>How to Pay</span>
+            <span>Bank num / QR</span>
           </button>
         </div>
       ) : null}
