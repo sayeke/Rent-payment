@@ -11,6 +11,7 @@ import {
   buildOcrSummary,
   comparePayeeNames,
   detectDuplicateSubmission,
+  mergeParsedReceipts,
   normalizeMalayName,
   parseReceiptText,
   type DuplicateCheckRecord,
@@ -454,5 +455,157 @@ describe('OCR helper utilities — PDF row reconstruction, dark-mode inversion &
     expect(validated.wasCompressed).toBe(false);
     expect(validated.mimeType).toBe('application/pdf');
     expect(validated.sizeBytes).toBe(sample.byteLength);
+  });
+});
+
+describe('OCR hardening — CIMB OCTO typos, patronymic names, multi-bank & pass merging', () => {
+  it('parses the real IMG_9063 CIMB OCTO OCR output (typos, single-space To, date glitch)', () => {
+    const raw = `
+      CIMB CCTO
+      Successful
+      Transaction Summary
+      MYR 572.90
+      01)an 2027 11:28:57 AM
+      OCTO Reference No. 251762323
+      To MUHAMMAD ARYAN AARES BIN
+      Destination Bank CIMB Bank
+    `;
+    const summary = buildOcrSummary({
+      rawText: raw,
+      sourceKind: 'image_ocr',
+      config: { ...DEFAULT_CONFIG, billingCycleId: '2027-01' },
+      expectedDueSen: 57290,
+    });
+
+    expect(summary.amountSen).toBe(57290);
+    expect(summary.amountMatchStatus).toBe('EXACT_MATCH');
+    expect(summary.transactionStatus).toBe('SUCCESS');
+    expect(summary.payeeMatchStatus).toBe('MATCH');
+    expect(summary.detectedBank).toBe('CIMB');
+    expect(summary.bankMatched).toBe(true);
+    expect(summary.referenceId).toBe('251762323');
+    expect(summary.transactionDateIso).toBe('2027-01-01');
+  });
+
+  it('matches full legal Malaysian names with BIN/BINTI while rejecting a different first name', () => {
+    const matchRes = comparePayeeNames(
+      'MUHAMMAD ARYAN AARES BIN MUHAMMAD FAREZ',
+      'Muhammad Aryan Aares',
+    );
+    expect(matchRes.status).toBe('MATCH');
+
+    const mismatchRes = comparePayeeNames(
+      'MUHAMMAD HAKIM BIN MUHAMMAD FAREZ',
+      'Muhammad Aryan Aares',
+    );
+    expect(mismatchRes.status).toBe('MISMATCH');
+  });
+
+  it('handles split-line currency/amounts, OCR digit glitches, and dotted Malaysian dates', () => {
+    const splitCurrency = parseReceiptText(
+      `
+        CIMB OCTO
+        Successful
+        MYR
+        572.90
+        To MUHAMMAD ARYAN AARES
+        Date 01.01.2027
+      `,
+      DEFAULT_CONFIG,
+    );
+    expect(splitCurrency.amountSen).toBe(57290);
+    expect(splitCurrency.transactionDateIso).toBe('2027-01-01');
+
+    const summaryHeaderSplit = parseReceiptText(
+      `
+        DuitNow Transfer
+        Successful
+        Transaction Summary
+        572.90
+        To MUHAMMAD ARYAN AARES
+      `,
+      DEFAULT_CONFIG,
+    );
+    expect(summaryHeaderSplit.amountSen).toBe(57290);
+
+    const typoDigit = parseReceiptText(
+      `
+        CIMB OCTO
+        Successful
+        Amount: MYR 572.9O
+        To MUHAMMAD ARYAN AARES
+      `,
+      DEFAULT_CONFIG,
+    );
+    expect(typoDigit.amountSen).toBe(57290);
+  });
+
+  it('recognizes GXBank, Bank Islam (Transaksi Berjaya), Public Bank, RHB, Hong Leong & TNG', () => {
+    const cases: Array<{ bank: string; expected: string; statusLine: string }> = [
+      { bank: 'GXBank', expected: 'GXBank', statusLine: 'Transfer Successful' },
+      { bank: 'Bank Islam', expected: 'Bank Islam', statusLine: 'Transaksi Berjaya' },
+      { bank: 'Public Bank', expected: 'Public Bank', statusLine: 'Accepted for processing' },
+      { bank: 'RHB Now', expected: 'RHB', statusLine: 'Comp1eted' },
+      { bank: 'Hong Leong Connect', expected: 'Hong Leong', statusLine: 'Succesful' },
+      { bank: "Touch 'n Go eWallet", expected: "Touch 'n Go", statusLine: 'Transferred' },
+    ];
+
+    for (const c of cases) {
+      const parsed = parseReceiptText(
+        `
+          ${c.bank}
+          ${c.statusLine}
+          Amount: RM 572.90
+          Recipient: MUHAMMAD ARYAN AARES
+          Ref: 20270101ABC123
+          Date: 01 Jan 2027
+        `,
+        DEFAULT_CONFIG,
+      );
+      expect(parsed.detectedBank).toBe(c.expected);
+      expect(parsed.transactionStatus).toBe('SUCCESS');
+      expect(parsed.amountSen).toBe(57290);
+      expect(parsed.payeeMatchStatus).toBe('MATCH');
+    }
+  });
+
+  it('merges complementary OCR passes and preserves FAILED_OR_PENDING safety-first', () => {
+    const primary = parseReceiptText(
+      `
+        CIMB OCTO
+        Successful
+        MYR 572.90
+      `,
+      DEFAULT_CONFIG,
+    );
+    const secondary = parseReceiptText(
+      `
+        To MUHAMMAD ARYAN AARES
+        OCTO Reference No. 251762323
+        01 Jan 2027
+      `,
+      DEFAULT_CONFIG,
+    );
+    const merged = mergeParsedReceipts(primary, secondary);
+    expect(merged.amountSen).toBe(57290);
+    expect(merged.detectedBank).toBe('CIMB');
+    expect(merged.transactionStatus).toBe('SUCCESS');
+    expect(merged.payeeMatchStatus).toBe('MATCH');
+    expect(merged.referenceId).toBe('251762323');
+    expect(merged.transactionDateIso).toBe('2027-01-01');
+
+    const failedSecondary = parseReceiptText('Status: Pending verification', DEFAULT_CONFIG);
+    const mergedFailed = mergeParsedReceipts(primary, failedSecondary);
+    expect(mergedFailed.transactionStatus).toBe('FAILED_OR_PENDING');
+  });
+
+  it('keeps currency token attached to digits with a space in PDF line reconstruction', () => {
+    const lines = reconstructPdfLines([
+      { str: 'MYR', x: 100, y: 500, width: 24, height: 14 },
+      { str: '572.90', x: 132, y: 500, width: 40, height: 14 },
+      { str: 'Status', x: 100, y: 460, width: 35, height: 12 },
+      { str: 'Successful', x: 240, y: 460, width: 55, height: 12 },
+    ]);
+    expect(lines).toBe('MYR 572.90\nStatus | Successful');
   });
 });

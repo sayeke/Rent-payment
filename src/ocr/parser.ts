@@ -144,7 +144,12 @@ interface BankRule {
 const BANK_RULES: BankRule[] = [
   {
     canonical: 'CIMB',
-    patterns: [/\bcimb\b/i, /\bcimb\s+(?:bank|islamic|octo|clicks)\b/i, /\bcibbmy/i],
+    patterns: [
+      /\bcimb\b/i,
+      /\bcimb\s*(?:bank|islamic|octo|ccto|0cto|clicks)\b/i,
+      /\bocto\s+ref/i,
+      /\bcibbmy/i,
+    ],
   },
   {
     canonical: 'Maybank',
@@ -173,6 +178,66 @@ const BANK_RULES: BankRule[] = [
   {
     canonical: 'Affin',
     patterns: [/\baffin\b/i, /affin\s+(?:bank|islamic)/i, /\bphbmmy/i],
+  },
+  {
+    canonical: 'Alliance Bank',
+    patterns: [/\balliance\s+(?:bank|islamic)\b/i, /\bmfbbmy/i],
+  },
+  {
+    canonical: 'BSN',
+    patterns: [/\bbsn\b/i, /bank\s+simpanan\s+nasional/i],
+  },
+  {
+    canonical: 'Bank Rakyat',
+    patterns: [/\bbank\s+(?:kerjasama\s+)?rakyat\b/i],
+  },
+  {
+    canonical: 'Bank Muamalat',
+    patterns: [/\bbank\s+muamalat\b/i],
+  },
+  {
+    canonical: 'MBSB',
+    patterns: [/\bmbsb\s*bank\b/i],
+  },
+  {
+    canonical: 'GXBank',
+    patterns: [/\bgx\s*bank\b/i],
+  },
+  {
+    canonical: 'Boost Bank',
+    patterns: [/\bboost\s+bank\b/i],
+  },
+  {
+    canonical: 'AEON Bank',
+    patterns: [/\baeon\s+bank\b/i],
+  },
+  {
+    canonical: 'OCBC',
+    patterns: [/\bocbc\b/i],
+  },
+  {
+    canonical: 'UOB',
+    patterns: [/\buob\b/i],
+  },
+  {
+    canonical: 'HSBC',
+    patterns: [/\bhsbc\b/i],
+  },
+  {
+    canonical: 'Standard Chartered',
+    patterns: [/\bstandard\s+chartered\b/i],
+  },
+  {
+    canonical: 'Agrobank',
+    patterns: [/\bagro\s*bank\b/i],
+  },
+  {
+    canonical: 'ShopeePay',
+    patterns: [/\bshopee\s*pay\b/i],
+  },
+  {
+    canonical: 'BigPay',
+    patterns: [/\bbig\s*pay\b/i],
   },
   {
     canonical: "Touch 'n Go",
@@ -309,19 +374,33 @@ const NEGATIVE_AMOUNT_LABEL_RE =
 const POSITIVE_AMOUNT_LABEL_RE =
   /\b(?:total\s+amount|transfer\s+amount|amount\s+paid|payment\s+amount|transaction\s+amount|duitnow\s+amount|jumlah(?:\s+bayaran)?|bayaran|amount|total|transfer(?!\s+(?:to|from|date|time|type|mode|status|id|no\.?|ref|reference|details?|successful|failed|receipt)))\b/i;
 
-/** Previous-line positive labels exclude generic transfer-type headers like "DuitNow Transfer". */
+/** Previous-line positive labels include summary headers and standalone currency markers. */
 const POSITIVE_AMOUNT_LABEL_PREV_RE =
-  /\b(?:total\s+amount|transfer\s+amount|amount\s+paid|payment\s+amount|transaction\s+amount|duitnow\s+amount|jumlah(?:\s+bayaran)?|bayaran|amount|total)\b/i;
+  /\b(?:total\s+amount|transfer\s+amount|amount\s+paid|payment\s+amount|transaction\s+amount|duitnow\s+amount|jumlah(?:\s+bayaran)?|bayaran|amount|total|transaction\s+summary|payment\s+summary|transfer\s+summary|transfer\s+details)\b|^\s*(?:R\s*M|MYR)\.?\s*$/i;
 
 const CURRENCY_AMOUNT_RE =
-  /(?:^|[^\w])(-?\s*(?:R\s*M\.?|MYR)\s*-?\s*(\d{1,3}(?:[,\s]\d{3})*(?:[.,]\d{2})|\d+(?:[.,]\d{2})?))(?=$|[^\d])/gi;
+  /(?:^|[^\w])(-?\s*(?:R\s*M\.?|MYR)\s*[:\-]?\s*(\d[\d,\s]*(?:[.,][\dOoIlS]{2})?|[\dOoIlS]{1,3}(?:[,\s][\dOoIlS]{3})*(?:[.,][\dOoIlS]{2})|[\dOoIlS]+(?:[.,][\dOoIlS]{2})?))(?=$|[^\dA-Za-z])/gi;
 
 const BARE_DECIMAL_RE = /(?:^|[:=\s|])(-?\d{1,3}(?:,\d{3})*\.\d{2}|-?\d+\.\d{2})(?=$|[^\d])/g;
 
-function parseRawCurrencyToSen(rawNumberPart: string): Sen | null {
+/** Repairs common OCR digit confusions ONLY inside currency-prefixed numeric tokens. */
+function repairCurrencyNumericOcr(rawNumberPart: string): string {
+  return rawNumberPart
+    .replace(/[Oo]/g, '0')
+    .replace(/[lI]/g, '1')
+    .replace(/S/g, '5');
+}
+
+function parseRawCurrencyToSen(rawNumberPart: string, allowOcrRepair = false): Sen | null {
   let cleaned = rawNumberPart.trim().replace(/\s+/g, '');
   // Strip leading sign (e.g. eWallet `-RM 300.00` means RM 300.00 transferred).
   cleaned = cleaned.replace(/^[-+]/, '');
+  if (allowOcrRepair) {
+    cleaned = repairCurrencyNumericOcr(cleaned);
+  }
+
+  // Reject tokens that still contain alphabetic chars after repair.
+  if (!/^[\d.,]+$/.test(cleaned)) return null;
 
   // Handle single comma decimal separator (`572,30` -> `572.30`), else strip thousands commas.
   if (/^\d+,\d{2}$/.test(cleaned) && !cleaned.includes('.')) {
@@ -354,7 +433,7 @@ export function extractAmountCandidates(
     .filter(Boolean);
 
   const candidates: OcrAmountCandidate[] = [];
-  const heroMaxLineIndex = Math.max(4, Math.floor(lines.length * 0.3));
+  const heroMaxLineIndex = Math.max(4, Math.floor(lines.length * 0.35));
 
   for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
     const line = lines[lineIndex];
@@ -371,7 +450,7 @@ export function extractAmountCandidates(
       while ((match = CURRENCY_AMOUNT_RE.exec(segment)) !== null) {
         const fullCurrency = match[1].trim();
         const numericPart = match[2];
-        const amountSen = parseRawCurrencyToSen(numericPart);
+        const amountSen = parseRawCurrencyToSen(numericPart, true);
         if (amountSen === null) continue;
 
         const startIdx = match.index;
@@ -395,14 +474,16 @@ export function extractAmountCandidates(
         );
       }
 
-      // Pass 2: Bare decimals (e.g. `Amount (RM): 572.30`, `Amount | 572.30`, or `572.30` directly below `Transfer Amount`)
+      // Pass 2: Bare decimals (e.g. `Amount (RM): 572.30`, `MYR\n572.90`, `Transaction Summary\n572.90`)
       const prevContext = segIdx > 0 ? segments[segIdx - 1] : prevLine;
       const hasSameLabel =
         POSITIVE_AMOUNT_LABEL_RE.test(segment) || NEGATIVE_AMOUNT_LABEL_RE.test(segment);
       const hasPrevLabel =
         POSITIVE_AMOUNT_LABEL_PREV_RE.test(prevContext) || NEGATIVE_AMOUNT_LABEL_RE.test(prevContext);
+      const isHeroStandalone =
+        lineIndex <= heroMaxLineIndex && /^\s*(?:MYR|RM)?\s*-?\d{1,3}(?:,\d{3})*\.\d{2}\s*$/i.test(segment);
 
-      if (hasSameLabel || hasPrevLabel) {
+      if (hasSameLabel || hasPrevLabel || isHeroStandalone) {
         BARE_DECIMAL_RE.lastIndex = 0;
         while ((match = BARE_DECIMAL_RE.exec(segment)) !== null) {
           const numericStr = match[1];
@@ -412,7 +493,7 @@ export function extractAmountCandidates(
           const overlapsExplicit = matchedRanges.some(([s, e]) => startIdx < e && endIdx > s);
           if (overlapsExplicit) continue;
 
-          const amountSen = parseRawCurrencyToSen(numericStr);
+          const amountSen = parseRawCurrencyToSen(numericStr, false);
           if (amountSen === null) continue;
 
           const contextSame = `${segment.slice(0, startIdx)} ${segment.slice(endIdx)}`.trim();
@@ -426,7 +507,7 @@ export function extractAmountCandidates(
               segmentText: segment,
               contextSame,
               contextPrev: prevContext,
-              isHeroZone: false,
+              isHeroZone: lineIndex <= heroMaxLineIndex,
             }),
           );
         }
@@ -582,7 +663,7 @@ const FAILURE_STATUS_RE =
   /\b(unsuccessful|failed|declined|rejected|pending|processing|scheduled|cancelled|canceled|gagal|tidak\s+berjaya|menunggu|dibatalkan|expired)\b/gi;
 
 const SUCCESS_STATUS_RE =
-  /\b(successful|success|completed|accepted|approved|berjaya|selesai)\b/gi;
+  /\b(successfu[l1i]|succesful|success|comp[l1]eted|accepted(?:\s+for\s+processing)?|approved|transferred|transaksi\s+berjaya|berjaya|selesai)\b/gi;
 
 export function detectTransactionStatus(rawText: string): {
   transactionStatus: OcrTransactionStatus;
@@ -596,6 +677,10 @@ export function detectTransactionStatus(rawText: string): {
     const after = rawText.slice(match.index + match[0].length, match.index + match[0].length + 12);
     const before = rawText.slice(Math.max(0, match.index - 5), match.index);
     if (/^scheduled$/i.test(match[0]) && (/^\s*[:|-]?\s*no\b/i.test(after) || /non-$/i.test(before))) {
+      continue;
+    }
+    const beforeLong = rawText.slice(Math.max(0, match.index - 24), match.index);
+    if (/^processing$/i.test(match[0]) && /accepted\s+for\s+$/i.test(beforeLong)) {
       continue;
     }
     failureMatches.add(match[1].toLowerCase());
@@ -637,12 +722,19 @@ export interface PayeeComparisonResult {
 }
 
 /**
- * Compares an extracted receipt payee string against an expected Malaysian payee name.
- * - Distinctiveness-weighted: common Malay tokens (`MUHAMMAD`, `ABDUL`, `NUR`, etc.)
- *   have low weight so `"MUHAMMAD HAKIM"` returns `MISMATCH`, NEVER `MATCH`.
- * - Truncation-aware: bank character cutoffs like `"MUHAMMAD ARYAN A"` return `PARTIAL_TRUNCATED`.
+ * Extracts the given-name substring before a Malaysian patronymic separator
+ * (`BIN`, `BINTI`, `BTE`, `BT`, `A/L`, `A/P`, `S/O`, `D/O`, `ANAK`, `AK`).
  */
-export function comparePayeeNames(candidateRaw: string, expectedRaw: string): PayeeComparisonResult {
+function splitBeforePatronymic(raw: string): string | null {
+  if (!raw) return null;
+  const upper = raw.toUpperCase();
+  const match = upper.match(/\b(?:BIN|BINTI|BTE|BT|A\/L|A\/P|S\/O|D\/O|ANAK|AK)\b/);
+  if (!match || match.index === undefined) return null;
+  const prefix = raw.slice(0, match.index).trim();
+  return (prefix.match(/[A-Za-z]/g) ?? []).length >= 2 ? prefix : null;
+}
+
+function comparePayeeTokens(candidateRaw: string, expectedRaw: string): PayeeComparisonResult {
   const candTokens = normalizeMalayName(candidateRaw);
   const targetTokens = normalizeMalayName(expectedRaw);
 
@@ -795,18 +887,72 @@ export function comparePayeeNames(candidateRaw: string, expectedRaw: string): Pa
   return { status: 'MISMATCH', score: roundedScore };
 }
 
-const PAYEE_LABEL_RE =
-  /^(?:beneficiary(?:'s)?\s+name|beneficiary|recipient(?:'s)?\s+name|recipient(?:'s)?\s+duitnow\s+id\/account|recipient|transfer\s+to|paid\s+to|pay\s+to|payee\s+name|payee|to\s+account\s+name|account\s+holder(?:\s+name)?|account\s+name|nama\s+penerima|penerima|kepada|to)\s*(?:[:|>-]\s*|\s{2,})(.*)$/i;
+/**
+ * Compares an extracted receipt payee string against an expected Malaysian payee name.
+ * - Distinctiveness-weighted: common Malay tokens (`MUHAMMAD`, `ABDUL`, `NUR`, etc.)
+ *   have low weight so `"MUHAMMAD HAKIM"` returns `MISMATCH`, NEVER `MATCH`.
+ * - Truncation-aware: bank character cutoffs like `"MUHAMMAD ARYAN A"` return `PARTIAL_TRUNCATED`.
+ * - Patronymic-aware: `"MUHAMMAD ARYAN AARES BIN MUHAMMAD FAREZ"` matches `"Muhammad Aryan Aares"`
+ *   when the expected name omits the father's name.
+ */
+export function comparePayeeNames(candidateRaw: string, expectedRaw: string): PayeeComparisonResult {
+  const fullRes = comparePayeeTokens(candidateRaw, expectedRaw);
+  if (fullRes.status === 'MATCH') {
+    return fullRes;
+  }
 
-const PAYEE_LABEL_ALONE_RE =
-  /^(?:beneficiary(?:'s)?\s+name|beneficiary|recipient(?:'s)?\s+name|recipient|transfer\s+to|paid\s+to|pay\s+to|payee\s+name|payee|nama\s+penerima|penerima|kepada|to)\s*[:|>-]?$/i;
+  // If the receipt includes BIN/BINTI/A/L/A/P + father's name while expected omits it,
+  // check the given-name prefix before the patronymic separator.
+  if (!splitBeforePatronymic(expectedRaw)) {
+    const candPrefix = splitBeforePatronymic(candidateRaw);
+    if (candPrefix) {
+      const prefixRes = comparePayeeTokens(candPrefix, expectedRaw);
+      if (
+        prefixRes.status === 'MATCH' ||
+        (rankStatus(prefixRes.status) > rankStatus(fullRes.status) &&
+          prefixRes.status === 'PARTIAL_TRUNCATED')
+      ) {
+        return prefixRes;
+      }
+    }
+  }
+
+  return fullRes;
+}
+
+const PAYEE_LABEL_WORDS =
+  "(?:beneficiary(?:'s)?\\s+name|beneficiary|recipient(?:'s)?\\s+name|recipient(?:'s)?\\s+duitnow\\s+id\\/account|recipient|receiver(?:'s)?\\s+name|receiver|transfer\\s+to|credit(?:ed)?\\s+to|paid\\s+to|pay\\s+to|duitnow\\s+to|payee\\s+name|payee|to\\s+account\\s+name|account\\s+holder(?:\\s+name)?|account\\s+name|nama\\s+penerima|penerima|kepada|to)";
+
+const PAYEE_LABEL_RE = new RegExp(`^${PAYEE_LABEL_WORDS}\\s*(?:[:|>-]\\s*|\\s+)(.+)$`, 'i');
+
+const PAYEE_LABEL_PREFIX_RE = new RegExp(`^${PAYEE_LABEL_WORDS}\\s*(?:[:|>-]\\s*|\\s+)`, 'i');
+
+const PAYEE_LABEL_ALONE_RE = new RegExp(`^${PAYEE_LABEL_WORDS}\\s*[:|>-]?$`, 'i');
 
 const NON_PAYEE_LABEL_RE =
-  /^(?:recipient(?:'s)?\s+(?:bank|ref(?:erence)?|account\s+no\.?|account\s+number|id|mobile|phone)|beneficiary\s+(?:bank|ref(?:erence)?|account\s+no\.?)|transfer\s+to\s+bank|to\s+(?:bank|account\s+no\.?))/i;
+  /^(?:recipient(?:'s)?\s+(?:bank|ref(?:erence)?|account\s+no\.?|account\s+number|id|mobile|phone)|beneficiary\s+(?:bank|ref(?:erence)?|account\s+no\.?)|transfer\s+to\s+bank|to\s+(?:bank|account\s+no\.?)|to\s+account\s+number)/i;
+
+const SINGLE_SPACE_PROSE_GUARD_RE =
+  /^(?:be|have|do|ensure|view|check|avoid|make|confirm|protect|keep|note|see|get|receive|the|a|an|this|that|your|our|my|any|all|account\s+no\.?|bank|print|download|save|share)\b/i;
+
+function isPlausiblePayeeValueAfterSingleSpace(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed) return false;
+  if (SINGLE_SPACE_PROSE_GUARD_RE.test(trimmed)) return false;
+  const words = trimmed.split(/\s+/).filter(Boolean);
+  if (words.length > 8) return false;
+  return true;
+}
 
 function cleanPayeeCandidateValue(value: string): string | null {
   let v = value.trim();
   if (!v) return null;
+
+  // Strip leading label prefix (e.g. `To MUHAMMAD ARYAN AARES BIN` -> `MUHAMMAD ARYAN AARES BIN`)
+  const stripped = v.replace(PAYEE_LABEL_PREFIX_RE, '').trim();
+  if (stripped && stripped !== v && isPlausiblePayeeValueAfterSingleSpace(stripped)) {
+    v = stripped;
+  }
 
   // Handle Public Bank format `<accountDigits>/<PAYEE NAME>`
   const slashMatch = v.match(/^\d{6,20}\s*\/\s*(.+)$/);
@@ -885,7 +1031,11 @@ export function extractAndMatchPayee(
 
     const inlineMatch = line.match(PAYEE_LABEL_RE);
     if (inlineMatch) {
-      const cleaned = cleanPayeeCandidateValue(inlineMatch[1]);
+      const rawVal = inlineMatch[1];
+      if (!/[:|>-]/.test(line.slice(0, line.length - rawVal.length)) && !isPlausiblePayeeValueAfterSingleSpace(rawVal)) {
+        continue;
+      }
+      const cleaned = cleanPayeeCandidateValue(rawVal);
       if (cleaned) {
         labeledCandidates.push(cleaned);
         continue;
@@ -1006,7 +1156,7 @@ export function extractAndMatchPayee(
 // ============================================================================
 
 const RECIPIENT_BANK_LABEL_RE =
-  /(?:recipient(?:'s)?\s+bank|beneficiary(?:'s)?\s+bank|receiving\s+bank|to\s+bank|bank\s+penerima|bank\s+name)/i;
+  /(?:recipient(?:'s)?\s+bank|beneficiary(?:'s)?\s+bank|receiving\s+bank|destination\s+bank|to\s+bank|bank\s+penerima|bank\s+name)/i;
 
 function canonicalizeBankName(input: string | null | undefined): string | null {
   if (!input) return null;
@@ -1098,10 +1248,10 @@ export function detectBankInfo(
 // ============================================================================
 
 const REF_LABEL_INLINE_RE =
-  /(?:duitnow\s+ref(?:erence)?(?:\s*(?:id|no\.?|number))?|reference\s*(?:id|no\.?|number)|ref(?:erence)?\s*(?:id|no\.?|#)|transaction\s*(?:id|no\.?|ref(?:erence)?)|receipt\s*(?:no\.?|id)|no\.?\s*rujukan|rujukan)\s*(?:[:|#-]\s*|\s+)([A-Z0-9][A-Z0-9\-/]{5,35})\b/i;
+  /(?:octo\s+ref(?:erence)?(?:\s*(?:id|no\.?|number))?|bank\s+ref(?:erence)?(?:\s*(?:id|no\.?|number))?|duitnow\s+ref(?:erence)?(?:\s*(?:id|no\.?|number))?|reference\s*(?:id|no\.?|number)|ref(?:erence)?\s*(?:id|no\.?|#)|transaction\s*(?:id|no\.?|ref(?:erence)?)|receipt\s*(?:no\.?|id)|no\.?\s*rujukan|rujukan)\s*(?:[:|#-]\s*|\s+)([A-Z0-9][A-Z0-9\-/]{5,35})\b/i;
 
 const REF_LABEL_ALONE_RE =
-  /^(?:duitnow\s+ref(?:erence)?(?:\s*(?:id|no\.?|number))?|reference\s*(?:id|no\.?|number)|ref(?:erence)?\s*(?:id|no\.?|#)|transaction\s*(?:id|no\.?|ref(?:erence)?)|receipt\s*(?:no\.?|id)|no\.?\s*rujukan|rujukan)\s*[:|#-]?\s*$/i;
+  /^(?:octo\s+ref(?:erence)?(?:\s*(?:id|no\.?|number))?|bank\s+ref(?:erence)?(?:\s*(?:id|no\.?|number))?|duitnow\s+ref(?:erence)?(?:\s*(?:id|no\.?|number))?|reference\s*(?:id|no\.?|number)|ref(?:erence)?\s*(?:id|no\.?|#)|transaction\s*(?:id|no\.?|ref(?:erence)?)|receipt\s*(?:no\.?|id)|no\.?\s*rujukan|rujukan)\s*[:|#-]?\s*$/i;
 
 const ISO_BIC_REF_RE = /\b(\d{8}[A-Z]{6,10}[A-Z0-9]{6,22})\b/;
 const RPP_REF_RE = /\b(RPP\d{12,24})\b/i;
@@ -1187,14 +1337,24 @@ function toValidIsoDate(year: number, month: number, day: number): string | null
   return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
 
+function normalizeOcrDateText(rawText: string): string {
+  return rawText
+    .replace(/(\b\d{1,2})\s*[)1lI]an\b/gi, '$1 Jan')
+    .replace(/(\b\d{1,2})\s*Ju[1lI]\b/gi, '$1 Jul')
+    .replace(/(\b\d{1,2})\s*0ct\b/gi, '$1 Oct')
+    .replace(/(\b\d{1,2})([A-Za-z]{3,9})[\s,\-/]*(20\d{2})\b/g, '$1 $2 $3');
+}
+
 export function extractMalaysianDate(rawText: string): {
   transactionDateIso: string | null;
   transactionDateRaw: string | null;
 } {
+  const normalized = normalizeOcrDateText(rawText);
+
   // 1. DD MMM YYYY or DD-MMM-YYYY or DD MMMM YYYY (English & Malay month names)
   const namedMonthRe =
     /\b(\d{1,2})[\s\-/](Jan(?:uary|uari)?|Feb(?:ruary|ruari)?|Mar(?:ch)?|Mac|Apr(?:il)?|May|Mei|Jun(?:e)?|Jul(?:y|ai)?|Aug(?:ust)?|Ogo(?:s)?|Sept?|September|Oct(?:ober)?|Okt(?:ober)?|Nov(?:ember)?|Dec(?:ember)?|Dis(?:ember)?)[,\s\-/]+(20\d{2})\b/i;
-  const namedMatch = rawText.match(namedMonthRe);
+  const namedMatch = normalized.match(namedMonthRe);
   if (namedMatch) {
     const day = Number.parseInt(namedMatch[1], 10);
     const month = MONTH_MAP[namedMatch[2].toLowerCase()];
@@ -1207,7 +1367,7 @@ export function extractMalaysianDate(rawText: string): {
 
   // 2. ISO YYYY-MM-DD
   const isoRe = /\b(20\d{2})[-/](0?[1-9]|1[0-2])[-/](0?[1-9]|[12]\d|3[01])\b/;
-  const isoMatch = rawText.match(isoRe);
+  const isoMatch = normalized.match(isoRe);
   if (isoMatch) {
     const year = Number.parseInt(isoMatch[1], 10);
     const month = Number.parseInt(isoMatch[2], 10);
@@ -1218,9 +1378,9 @@ export function extractMalaysianDate(rawText: string): {
     }
   }
 
-  // 3. Malaysian day-first DD/MM/YYYY or DD-MM-YYYY
-  const dmyRe = /\b(0?[1-9]|[12]\d|3[01])[/\-](0?[1-9]|1[0-2])[/\-](20\d{2})\b/;
-  const dmyMatch = rawText.match(dmyRe);
+  // 3. Malaysian day-first DD/MM/YYYY, DD-MM-YYYY, or DD.MM.YYYY
+  const dmyRe = /\b(0?[1-9]|[12]\d|3[01])[/\-.](0?[1-9]|1[0-2])[/\-.](20\d{2})\b/;
+  const dmyMatch = normalized.match(dmyRe);
   if (dmyMatch) {
     const day = Number.parseInt(dmyMatch[1], 10);
     const month = Number.parseInt(dmyMatch[2], 10);
@@ -1384,13 +1544,139 @@ function checkIsOldReceipt(
   return ageDays > 35;
 }
 
+const AMOUNT_CONFIDENCE_RANK: Record<OcrAmountConfidence, number> = {
+  high: 3,
+  medium: 2,
+  low: 1,
+  none: 0,
+};
+
+const PAYEE_STATUS_RANK: Record<OcrPayeeMatchStatus, number> = {
+  MATCH: 3,
+  PARTIAL_TRUNCATED: 2,
+  MISMATCH: 1,
+  NOT_FOUND: 0,
+};
+
 /**
- * Parses receipt text and constructs an actionable, human-in-the-loop `OcrVerificationSummary`.
- * Always sets `needsManualReview: true` — OCR NEVER confirms payments automatically.
+ * Merges two parsed OCR results from complementary passes (e.g., PSM AUTO + SPARSE_TEXT,
+ * or PDF text layer + rendered canvas OCR), selecting the most reliable value per field
+ * while preserving safety-first failure/pending status detection.
  */
-export function buildOcrSummary(params: BuildOcrSummaryParams): OcrVerificationSummary {
+export function mergeParsedReceipts(
+  primary: OcrParsedReceipt,
+  secondary: OcrParsedReceipt,
+): OcrParsedReceipt {
+  const primaryAmtRank =
+    primary.amountSen !== null ? AMOUNT_CONFIDENCE_RANK[primary.amountConfidence] : -1;
+  const secondaryAmtRank =
+    secondary.amountSen !== null ? AMOUNT_CONFIDENCE_RANK[secondary.amountConfidence] : -1;
+  const useSecondaryAmount = secondaryAmtRank > primaryAmtRank;
+
+  const seenCandidates = new Set<string>();
+  const amountCandidates: OcrAmountCandidate[] = [];
+  for (const cand of [...primary.amountCandidates, ...secondary.amountCandidates]) {
+    const key = `${cand.amountSen}|${cand.lineText.trim()}`;
+    if (!seenCandidates.has(key)) {
+      seenCandidates.add(key);
+      amountCandidates.push(cand);
+    }
+  }
+  amountCandidates.sort((a, b) => b.score - a.score);
+
+  const primaryPayeeRank = PAYEE_STATUS_RANK[primary.payeeMatchStatus];
+  const secondaryPayeeRank = PAYEE_STATUS_RANK[secondary.payeeMatchStatus];
+  const useSecondaryPayee =
+    secondaryPayeeRank > primaryPayeeRank ||
+    (secondaryPayeeRank === primaryPayeeRank && secondary.payeeMatchScore > primary.payeeMatchScore);
+
+  // Safety-first transaction status: FAILED_OR_PENDING > SUCCESS > UNKNOWN
+  let transactionStatus: OcrTransactionStatus;
+  let statusKeywordsMatched: string[];
+  if (
+    primary.transactionStatus === 'FAILED_OR_PENDING' ||
+    secondary.transactionStatus === 'FAILED_OR_PENDING'
+  ) {
+    transactionStatus = 'FAILED_OR_PENDING';
+    statusKeywordsMatched = Array.from(
+      new Set([
+        ...(primary.transactionStatus === 'FAILED_OR_PENDING' ? primary.statusKeywordsMatched : []),
+        ...(secondary.transactionStatus === 'FAILED_OR_PENDING'
+          ? secondary.statusKeywordsMatched
+          : []),
+      ]),
+    );
+  } else if (primary.transactionStatus === 'SUCCESS' || secondary.transactionStatus === 'SUCCESS') {
+    transactionStatus = 'SUCCESS';
+    statusKeywordsMatched = Array.from(
+      new Set([
+        ...(primary.transactionStatus === 'SUCCESS' ? primary.statusKeywordsMatched : []),
+        ...(secondary.transactionStatus === 'SUCCESS' ? secondary.statusKeywordsMatched : []),
+      ]),
+    );
+  } else {
+    transactionStatus = 'UNKNOWN';
+    statusKeywordsMatched = [];
+  }
+
+  let detectedBank = primary.detectedBank;
+  let bankMatched = primary.bankMatched;
+  if (primary.bankMatched !== true && secondary.bankMatched === true) {
+    detectedBank = secondary.detectedBank;
+    bankMatched = secondary.bankMatched;
+  } else if (!detectedBank && secondary.detectedBank) {
+    detectedBank = secondary.detectedBank;
+    bankMatched = secondary.bankMatched;
+  }
+
+  const useSecondaryRef = !primary.referenceId && Boolean(secondary.referenceId);
+  const useSecondaryDate = !primary.transactionDateIso && Boolean(secondary.transactionDateIso);
+
+  const primarySnippet = primary.rawTextSnippet.trim();
+  const secondarySnippet = secondary.rawTextSnippet.trim();
+  const rawTextSnippet = (
+    secondarySnippet && !primarySnippet.includes(secondarySnippet.slice(0, 80))
+      ? `${primarySnippet}\n---\n${secondarySnippet}`
+      : primarySnippet || secondarySnippet
+  ).slice(0, 1500);
+
+  return {
+    amountSen: useSecondaryAmount ? secondary.amountSen : primary.amountSen,
+    amountConfidence: useSecondaryAmount ? secondary.amountConfidence : primary.amountConfidence,
+    amountCandidates,
+    transactionStatus,
+    statusKeywordsMatched,
+    payeeNameExtracted: useSecondaryPayee
+      ? secondary.payeeNameExtracted
+      : primary.payeeNameExtracted,
+    payeeMatchStatus: useSecondaryPayee ? secondary.payeeMatchStatus : primary.payeeMatchStatus,
+    payeeMatchScore: useSecondaryPayee ? secondary.payeeMatchScore : primary.payeeMatchScore,
+    payeeMatchedVia: useSecondaryPayee ? secondary.payeeMatchedVia : primary.payeeMatchedVia,
+    detectedBank,
+    bankMatched,
+    referenceId: useSecondaryRef ? secondary.referenceId : primary.referenceId,
+    normalizedReferenceId: useSecondaryRef
+      ? secondary.normalizedReferenceId
+      : primary.normalizedReferenceId,
+    transactionDateIso: useSecondaryDate
+      ? secondary.transactionDateIso
+      : primary.transactionDateIso,
+    transactionDateRaw: useSecondaryDate
+      ? secondary.transactionDateRaw
+      : primary.transactionDateRaw,
+    rawTextSnippet,
+  };
+}
+
+/**
+ * Constructs an actionable, human-in-the-loop `OcrVerificationSummary` from an already-parsed
+ * receipt. Always sets `needsManualReview: true` — OCR NEVER confirms payments automatically.
+ */
+export function buildOcrSummaryFromParsed(
+  params: Omit<BuildOcrSummaryParams, 'rawText'> & { parsed: OcrParsedReceipt },
+): OcrVerificationSummary {
   const {
-    rawText,
+    parsed,
     sourceKind,
     config,
     expectedDueSen,
@@ -1399,11 +1685,6 @@ export function buildOcrSummary(params: BuildOcrSummaryParams): OcrVerificationS
     excludeSubmissionId,
     scannedAt = new Date().toISOString(),
   } = params;
-
-  const parsed = parseReceiptText(rawText, {
-    ...config,
-    expectedDueSen: config.expectedDueSen ?? expectedDueSen,
-  });
 
   const duplicateCheck = detectDuplicateSubmission(
     {
@@ -1524,4 +1805,22 @@ export function buildOcrSummary(params: BuildOcrSummaryParams): OcrVerificationS
     needsManualReview: true,
     scannedAt,
   };
+}
+
+/**
+ * Parses receipt text and constructs an actionable, human-in-the-loop `OcrVerificationSummary`.
+ * Always sets `needsManualReview: true` — OCR NEVER confirms payments automatically.
+ */
+export function buildOcrSummary(params: BuildOcrSummaryParams): OcrVerificationSummary {
+  const { rawText, config, expectedDueSen, ...rest } = params;
+  const parsed = parseReceiptText(rawText, {
+    ...config,
+    expectedDueSen: config.expectedDueSen ?? expectedDueSen,
+  });
+  return buildOcrSummaryFromParsed({
+    ...rest,
+    parsed,
+    config,
+    expectedDueSen,
+  });
 }

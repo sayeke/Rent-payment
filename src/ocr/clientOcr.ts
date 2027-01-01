@@ -5,11 +5,13 @@
  * - Image path via `preprocessImageToCanvas` + lazy singleton `tesseract.js` Web Worker (`eng`, 60s idle auto-termination)
  */
 
-import type { Worker as TesseractWorker } from 'tesseract.js';
-import type { OcrSourceKind, OcrVerificationSummary, Sen } from '../../shared/types';
+import type { PSM, Worker as TesseractWorker } from 'tesseract.js';
+import type { OcrParsedReceipt, OcrSourceKind, OcrVerificationSummary, Sen } from '../../shared/types';
 import { isPdfFile } from './compress';
 import {
-  buildOcrSummary,
+  buildOcrSummaryFromParsed,
+  mergeParsedReceipts,
+  parseReceiptText,
   type DuplicateCheckRecord,
   type ReceiptParseConfig,
 } from './parser';
@@ -17,7 +19,7 @@ import { preprocessImageToCanvas, type PreprocessOptions } from './preprocess';
 
 export const DEFAULT_PDF_WORKER_SRC = '/pdf.worker.min.mjs';
 export const DEFAULT_MIN_PDF_TEXT_ALNUM = 40;
-export const DEFAULT_PDF_RENDER_SCALE = 2.5;
+export const DEFAULT_PDF_RENDER_SCALE = 3.0;
 export const DEFAULT_WORKER_IDLE_MS = 60_000;
 
 export type OcrProgressStage =
@@ -66,6 +68,7 @@ export interface PdfPositionedTextItem {
   x: number;
   y: number;
   width?: number;
+  height?: number;
 }
 
 // ============================================================================
@@ -108,8 +111,9 @@ export async function computeFileSha256(
 // ============================================================================
 
 /**
- * Reconstructs visual text lines from PDF text items by clustering on `y` within `±yTolerance` pt
- * (descending top-to-bottom), sorting each row by `x` ascending, and inserting `' | '` across wide column gaps.
+ * Reconstructs visual text lines from PDF text items by clustering on `y` with font-height-adaptive
+ * tolerance (descending top-to-bottom), sorting each row by `x` ascending, keeping currency tokens
+ * (`RM`/`MYR`) attached to their amount, and inserting `' | '` across wide column gaps.
  */
 export function reconstructPdfLines(
   items: readonly PdfPositionedTextItem[],
@@ -121,6 +125,7 @@ export function reconstructPdfLines(
       x: item.x,
       y: item.y,
       width: item.width ?? 0,
+      height: item.height && item.height > 0 ? item.height : 10,
     }))
     .filter((item) => item.str.trim().length > 0);
 
@@ -128,13 +133,15 @@ export function reconstructPdfLines(
 
   // PDF origin is bottom-left, so higher y appears higher on the page.
   cleanItems.sort((a, b) => {
-    if (Math.abs(b.y - a.y) > yTolerance) return b.y - a.y;
+    const tol = Math.max(yTolerance, Math.min(10, Math.max(a.height, b.height) * 0.45));
+    if (Math.abs(b.y - a.y) > tol) return b.y - a.y;
     return a.x - b.x;
   });
 
   interface RowBucket {
     anchorY: number;
-    items: Array<{ str: string; x: number; y: number; width: number }>;
+    maxHeight: number;
+    items: Array<{ str: string; x: number; y: number; width: number; height: number }>;
   }
 
   const rows: RowBucket[] = [];
@@ -144,8 +151,9 @@ export function reconstructPdfLines(
     let smallestDiff = Infinity;
 
     for (const row of rows) {
+      const tol = Math.max(yTolerance, Math.min(10, Math.max(row.maxHeight, item.height) * 0.45));
       const diff = Math.abs(item.y - row.anchorY);
-      if (diff <= yTolerance && diff < smallestDiff) {
+      if (diff <= tol && diff < smallestDiff) {
         smallestDiff = diff;
         matchedRow = row;
       }
@@ -153,8 +161,9 @@ export function reconstructPdfLines(
 
     if (matchedRow) {
       matchedRow.items.push(item);
+      if (item.height > matchedRow.maxHeight) matchedRow.maxHeight = item.height;
     } else {
-      rows.push({ anchorY: item.y, items: [item] });
+      rows.push({ anchorY: item.y, maxHeight: item.height, items: [item] });
     }
   }
 
@@ -165,6 +174,7 @@ export function reconstructPdfLines(
     row.items.sort((a, b) => a.x - b.x);
     let line = '';
     let prevRight: number | null = null;
+    let prevHeight = 10;
 
     for (const item of row.items) {
       const text = item.str.trim();
@@ -172,14 +182,21 @@ export function reconstructPdfLines(
 
       if (prevRight !== null) {
         const gap = item.x - prevRight;
-        if (gap >= 12) {
+        const refHeight = Math.max(prevHeight, item.height, 8);
+        const endsWithCurrency = /(?:^|[\s|])-?(?:R\s*M|MYR)\.?$/i.test(line);
+        const startsWithDigit = /^\d/.test(text);
+
+        if (endsWithCurrency && startsWithDigit && gap < refHeight * 4) {
+          line += ' ';
+        } else if (gap >= Math.max(12, refHeight * 1.2)) {
           line += ' | ';
-        } else if (gap >= 1.5 || !line.endsWith(' ')) {
+        } else if (gap > Math.max(1.2, refHeight * 0.12)) {
           line += ' ';
         }
       }
       line += text;
       prevRight = item.width > 0 ? item.x + item.width : item.x + text.length * 4;
+      prevHeight = item.height;
     }
 
     const trimmed = line.trim();
@@ -273,6 +290,7 @@ export function recognizeCanvasWithTesseract(
   canvas: HTMLCanvasElement,
   onProgress?: (update: OcrProgressUpdate) => void,
   workerIdleMs = DEFAULT_WORKER_IDLE_MS,
+  psm?: PSM,
 ): Promise<string> {
   const run = async (): Promise<string> => {
     activeProgressHandler = onProgress ?? null;
@@ -283,6 +301,10 @@ export function recognizeCanvasWithTesseract(
         message: 'Starting offline OCR engine...',
       });
       const worker = await getOrCreateTesseractWorker();
+      const { PSM: TesseractPsm } = await import('tesseract.js');
+      await worker.setParameters({
+        tessedit_pageseg_mode: psm ?? TesseractPsm.AUTO,
+      });
       const result = await worker.recognize(canvas);
       return result.data.text ?? '';
     } finally {
@@ -297,19 +319,95 @@ export function recognizeCanvasWithTesseract(
   return next;
 }
 
+function needsSecondaryPass(parsed: OcrParsedReceipt): boolean {
+  return (
+    parsed.amountSen === null ||
+    parsed.payeeMatchStatus === 'NOT_FOUND' ||
+    parsed.transactionStatus === 'UNKNOWN' ||
+    parsed.transactionDateIso === null
+  );
+}
+
+async function runMultiPassImageOcr(
+  source: File | HTMLCanvasElement,
+  config: ReceiptParseConfig,
+  options: {
+    onProgress?: (update: OcrProgressUpdate) => void;
+    preprocessOptions?: PreprocessOptions;
+    workerIdleMs: number;
+  },
+): Promise<{ rawText: string; parsed: OcrParsedReceipt }> {
+  const { onProgress, preprocessOptions, workerIdleMs } = options;
+  const { PSM: TesseractPsm } = await import('tesseract.js');
+
+  const preprocessed = await preprocessImageToCanvas(source, preprocessOptions);
+  const text1 = await recognizeCanvasWithTesseract(
+    preprocessed.canvas,
+    onProgress,
+    workerIdleMs,
+    TesseractPsm.AUTO,
+  );
+  let parsed = parseReceiptText(text1, config);
+  let combinedRaw = text1;
+
+  // Pass 2: Sparse-text rescue (recovers isolated hero amounts & labels missed by AUTO layout)
+  if (needsSecondaryPass(parsed)) {
+    onProgress?.({
+      stage: 'recognizing',
+      percent: 78,
+      message: 'Running deep scan for missing fields...',
+    });
+    const text2 = await recognizeCanvasWithTesseract(
+      preprocessed.canvas,
+      undefined,
+      workerIdleMs,
+      TesseractPsm.SPARSE_TEXT,
+    );
+    if (text2.trim()) {
+      parsed = mergeParsedReceipts(parsed, parseReceiptText(text2, config));
+      combinedRaw = `${combinedRaw}\n${text2}`.trim();
+    }
+  }
+
+  // Pass 3: Uncropped safety net only when auto-crop ran and both amount & payee remained missing.
+  if (
+    preprocessed.wasCropped &&
+    parsed.amountSen === null &&
+    parsed.payeeMatchStatus === 'NOT_FOUND'
+  ) {
+    const uncropped = await preprocessImageToCanvas(source, {
+      ...preprocessOptions,
+      skipAutoCrop: true,
+    });
+    const text3 = await recognizeCanvasWithTesseract(
+      uncropped.canvas,
+      undefined,
+      workerIdleMs,
+      TesseractPsm.AUTO,
+    );
+    if (text3.trim()) {
+      parsed = mergeParsedReceipts(parsed, parseReceiptText(text3, config));
+      combinedRaw = `${combinedRaw}\n${text3}`.trim();
+    }
+  }
+
+  return { rawText: combinedRaw, parsed };
+}
+
 // ============================================================================
-// 4. Hybrid PDF Path (`pdfjs-dist` text layer -> scanned canvas OCR fallback)
+// 4. Hybrid PDF Path (`pdfjs-dist` text layer -> completeness gate -> canvas OCR fallback)
 // ============================================================================
 
 async function extractPdfReceiptText(
   file: File,
+  config: ReceiptParseConfig,
   options: {
     pdfWorkerSrc: string;
     onProgress?: (update: OcrProgressUpdate) => void;
     preprocessOptions?: PreprocessOptions;
     workerIdleMs: number;
   },
-): Promise<{ rawText: string; sourceKind: OcrSourceKind }> {
+): Promise<{ rawText: string; parsed: OcrParsedReceipt; sourceKind: OcrSourceKind }> {
   const { pdfWorkerSrc, onProgress, preprocessOptions, workerIdleMs } = options;
 
   onProgress?.({
@@ -338,11 +436,15 @@ async function extractPdfReceiptText(
 
       for (const item of textContent.items) {
         if ('str' in item && typeof item.str === 'string' && Array.isArray(item.transform)) {
+          const t2 = Number(item.transform[2] ?? 0);
+          const t3 = Number(item.transform[3] ?? 0);
+          const fontHeight = Math.hypot(t2, t3) || 10;
           positioned.push({
             str: item.str,
             x: Number(item.transform[4] ?? 0),
             y: Number(item.transform[5] ?? 0),
             width: 'width' in item && typeof item.width === 'number' ? item.width : 0,
+            height: fontHeight,
           });
         }
       }
@@ -353,20 +455,22 @@ async function extractPdfReceiptText(
 
     const combinedText = pageTexts.join('\n');
     const alnumCount = combinedText.replace(/[^a-zA-Z0-9]/g, '').length;
+    const textParsed = parseReceiptText(combinedText, config);
 
-    if (alnumCount >= DEFAULT_MIN_PDF_TEXT_ALNUM) {
-      return { rawText: combinedText, sourceKind: 'pdf_text' };
+    const textLayerComplete =
+      alnumCount >= DEFAULT_MIN_PDF_TEXT_ALNUM &&
+      textParsed.amountSen !== null &&
+      (textParsed.payeeMatchStatus !== 'NOT_FOUND' || textParsed.referenceId !== null);
+
+    if (textLayerComplete || typeof document === 'undefined') {
+      return { rawText: combinedText, parsed: textParsed, sourceKind: 'pdf_text' };
     }
 
-    // Scanned / image-only PDF fallback: render page 1 at 2.5x scale and run canvas OCR.
-    if (typeof document === 'undefined') {
-      return { rawText: combinedText, sourceKind: 'pdf_text' };
-    }
-
+    // Fallback for scanned / image-embedded / footer-only / broken-font bank PDFs.
     onProgress?.({
       stage: 'rendering_pdf',
       percent: 32,
-      message: 'Scanned PDF detected — rendering for OCR...',
+      message: 'Running visual scan on PDF page...',
     });
 
     const firstPage = await pdf.getPage(1);
@@ -392,19 +496,26 @@ async function extractPdfReceiptText(
     onProgress?.({
       stage: 'preprocessing',
       percent: 40,
-      message: 'Enhancing scanned receipt contrast...',
+      message: 'Enhancing PDF receipt clarity...',
     });
 
-    const preprocessed = await preprocessImageToCanvas(renderCanvas, preprocessOptions);
-    const ocrText = await recognizeCanvasWithTesseract(
-      preprocessed.canvas,
+    const ocrRes = await runMultiPassImageOcr(renderCanvas, config, {
       onProgress,
+      preprocessOptions,
       workerIdleMs,
-    );
+    });
+
+    const merged = mergeParsedReceipts(textParsed, ocrRes.parsed);
+    const usedCanvasOcr =
+      (textParsed.amountSen === null && merged.amountSen !== null) ||
+      (textParsed.payeeMatchStatus === 'NOT_FOUND' && merged.payeeMatchStatus !== 'NOT_FOUND') ||
+      (textParsed.referenceId === null && merged.referenceId !== null) ||
+      alnumCount < DEFAULT_MIN_PDF_TEXT_ALNUM;
 
     return {
-      rawText: ocrText.trim() || combinedText,
-      sourceKind: 'pdf_canvas_ocr',
+      rawText: ocrRes.rawText.trim() || combinedText,
+      parsed: merged,
+      sourceKind: usedCanvasOcr ? 'pdf_canvas_ocr' : 'pdf_text',
     };
   } finally {
     await pdf.cleanup();
@@ -419,8 +530,8 @@ async function extractPdfReceiptText(
 /**
  * Runs the complete client-side receipt scanning pipeline on a PNG/JPG/WebP or PDF receipt:
  * 1. Computes SHA-256 of the raw file for duplicate detection.
- * 2. Extracts text via `pdfjs-dist` (with scanned-PDF fallback) or preprocessed `tesseract.js`.
- * 3. Parses MYR amount, payee, bank, transaction status, Ref ID, and date into `OcrVerificationSummary`.
+ * 2. Extracts text via `pdfjs-dist` (with completeness gate + visual OCR fallback) or multi-pass `tesseract.js`.
+ * 3. Builds `OcrVerificationSummary` (strictly assist-only; manual admin confirmation required).
  */
 export async function runClientReceiptOcr(
   file: File,
@@ -438,6 +549,11 @@ export async function runClientReceiptOcr(
     workerIdleMs = DEFAULT_WORKER_IDLE_MS,
   } = options;
 
+  const effectiveConfig: ReceiptParseConfig = {
+    ...config,
+    expectedDueSen: config.expectedDueSen ?? expectedDueSen,
+  };
+
   onProgress?.({
     stage: 'hashing',
     percent: 10,
@@ -447,16 +563,18 @@ export async function runClientReceiptOcr(
   const fileSha256 = await computeFileSha256(file);
 
   let rawText: string;
+  let parsed: OcrParsedReceipt;
   let sourceKind: OcrSourceKind;
 
   if (isPdfFile(file)) {
-    const pdfRes = await extractPdfReceiptText(file, {
+    const pdfRes = await extractPdfReceiptText(file, effectiveConfig, {
       pdfWorkerSrc,
       onProgress,
       preprocessOptions,
       workerIdleMs,
     });
     rawText = pdfRes.rawText;
+    parsed = pdfRes.parsed;
     sourceKind = pdfRes.sourceKind;
   } else {
     onProgress?.({
@@ -465,8 +583,13 @@ export async function runClientReceiptOcr(
       message: 'Enhancing screenshot clarity...',
     });
 
-    const preprocessed = await preprocessImageToCanvas(file, preprocessOptions);
-    rawText = await recognizeCanvasWithTesseract(preprocessed.canvas, onProgress, workerIdleMs);
+    const imgRes = await runMultiPassImageOcr(file, effectiveConfig, {
+      onProgress,
+      preprocessOptions,
+      workerIdleMs,
+    });
+    rawText = imgRes.rawText;
+    parsed = imgRes.parsed;
     sourceKind = 'image_ocr';
   }
 
@@ -476,10 +599,10 @@ export async function runClientReceiptOcr(
     message: 'Verifying amount, recipient & reference ID...',
   });
 
-  const summary = buildOcrSummary({
-    rawText,
+  const summary = buildOcrSummaryFromParsed({
+    parsed,
     sourceKind,
-    config,
+    config: effectiveConfig,
     expectedDueSen,
     fileSha256,
     existingSubmissions,
