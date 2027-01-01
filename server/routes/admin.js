@@ -24,6 +24,11 @@ import {
   toPublicTenant,
 } from '../firebaseAdmin.js';
 import {
+  buildPublicOcrSummaryBadge,
+  detectServerDuplicate,
+  sanitizePrivateOcrResult,
+} from '../ocrSanitize.js';
+import {
   ALLOWED_QR_MIMES,
   ALLOWED_RECEIPT_MIMES,
   deleteBinaryFileIfExists,
@@ -2231,6 +2236,67 @@ router.post('/submissions/:id/reverse', async (req, res, next) => {
     });
 
     return res.json(updatedSubmission);
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.patch('/submissions/:id/rescan', async (req, res, next) => {
+  try {
+    const submissionId = req.params.id;
+    const rawOcr = req.body?.ocrResult;
+    if (!rawOcr || typeof rawOcr !== 'object') {
+      throw new HttpError(400, 'ocrResult object is required.');
+    }
+
+    const subRef = db.collection(COLLECTIONS.PAYMENT_SUBMISSIONS).doc(submissionId);
+    const privRef = db.collection(COLLECTIONS.PAYMENT_SUBMISSION_PRIVATE).doc(submissionId);
+    const [subSnap, privSnap] = await Promise.all([subRef.get(), privRef.get()]);
+    if (!subSnap.exists) {
+      throw new HttpError(404, 'Payment submission not found.');
+    }
+
+    const sub = subSnap.data() || {};
+    const priv = privSnap.exists ? privSnap.data() || {} : {};
+    const incomingRef = rawOcr.normalizedReferenceId || rawOcr.referenceId || null;
+
+    const duplicateCheck = await detectServerDuplicate({
+      db,
+      collections: COLLECTIONS,
+      fileSha256: priv.fileSha256 || sub.fileSha256 || '',
+      incomingRefId: incomingRef,
+      excludeSubmissionId: submissionId,
+    });
+
+    const ocrResult = sanitizePrivateOcrResult(rawOcr, duplicateCheck);
+    const ocrSummaryBadge = buildPublicOcrSummaryBadge(ocrResult);
+    const now = new Date().toISOString();
+
+    // STRICT INVARIANT: Re-scan updates ONLY OCR metadata — never alters status,
+    // confirmedAmountSen, ledgerTransactionId, or tenant balances.
+    const batch = db.batch();
+    batch.update(subRef, { ocrSummaryBadge, updatedAt: now });
+    if (privSnap.exists) {
+      batch.update(privRef, { ocrResult, updatedAt: now });
+    } else {
+      batch.set(privRef, {
+        submissionId,
+        cycleId: sub.cycleId,
+        tenantId: sub.tenantId,
+        receiptFileId: sub.receiptFileId || null,
+        ocrResult,
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+    await batch.commit();
+
+    return res.json(
+      mergePaymentSubmission(
+        { ...sub, ocrSummaryBadge, updatedAt: now, id: subRef.id },
+        { ...priv, ocrResult, updatedAt: now },
+      ),
+    );
   } catch (err) {
     return next(err);
   }

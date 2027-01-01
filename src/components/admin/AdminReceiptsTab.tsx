@@ -8,6 +8,7 @@ import {
   Clock,
   FileCheck2,
   Loader2,
+  RefreshCw,
   RotateCcw,
   ShieldAlert,
   Trash2,
@@ -30,9 +31,12 @@ import type {
 import {
   confirmSubmission,
   deleteSubmissionFile,
+  fetchProtectedFileBlobUrl,
   rejectSubmission,
+  rescanSubmission,
   reverseSubmission,
 } from '../../lib/api';
+import { runClientReceiptOcr } from '../../ocr/clientOcr';
 import { FilePreviewPane } from '../shared/FileViewerModal';
 import { MoneyText } from '../shared/MoneyText';
 import { StatusPill } from '../shared/StatusPill';
@@ -99,7 +103,7 @@ export function AdminReceiptsTab({
 
   // Action busy / toast / error states
   const [actionLoading, setActionLoading] = useState<
-    'confirm_full' | 'confirm_partial' | 'reject' | 'reverse' | 'prune' | null
+    'confirm_full' | 'confirm_partial' | 'reject' | 'reverse' | 'prune' | 'rescan' | null
   >(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -455,6 +459,81 @@ export function AdminReceiptsTab({
     }
   };
 
+  const handleRescan = async () => {
+    if (!selectedSubmission || !selectedSubmission.receiptFileId) return;
+    setActionError(null);
+    setActionLoading('rescan');
+    let objectUrl: string | null = null;
+    try {
+      const { url, mimeType } = await fetchProtectedFileBlobUrl(selectedSubmission.receiptFileId, {
+        asAdmin: true,
+      });
+      objectUrl = url;
+      const blob = await (await fetch(url)).blob();
+      const file = new File(
+        [blob],
+        selectedSubmission.fileName || 'receipt.png',
+        { type: mimeType || selectedSubmission.mimeType || blob.type || 'image/png' },
+      );
+
+      const expectedDueSen =
+        selectedSubmission.ocrResult?.expectedDueSen ??
+        selectedStatement?.balanceSen ??
+        selectedSubmission.declaredAmountSen ??
+        0;
+
+      const ocrRun = await runClientReceiptOcr(
+        file,
+        {
+          expectedPayeeName: settings?.payeeName?.trim() || '',
+          payeeAliases: settings?.payeeAliases,
+          expectedBankName: settings?.bankName,
+          bankAccountLast4: settings?.bankAccountLast4,
+          expectedDueSen,
+          billingCycleId: selectedSubmission.cycleId,
+        },
+        {
+          expectedDueSen,
+          existingSubmissions: submissions.map((s) => ({
+            id: s.id,
+            status: s.status,
+            fileSha256: s.fileSha256,
+            referenceId: s.ocrResult?.referenceId ?? null,
+            ocrResult: s.ocrResult
+              ? {
+                  referenceId: s.ocrResult.referenceId ?? null,
+                  normalizedReferenceId: s.ocrResult.normalizedReferenceId ?? null,
+                }
+              : undefined,
+            cycleId: s.cycleId,
+            tenantName: s.tenantName,
+            submittedAt: s.submittedAt,
+          })),
+          excludeSubmissionId: selectedSubmission.id,
+        },
+      );
+
+      await rescanSubmission(selectedSubmission.id, ocrRun.summary);
+      if (
+        selectedSubmission.status === 'PENDING_REVIEW' &&
+        !confirmedRmInput.trim() &&
+        ocrRun.summary.amountSen &&
+        ocrRun.summary.amountSen > 0
+      ) {
+        setConfirmedRmInput(senToEditableRm(ocrRun.summary.amountSen));
+      }
+      await onRefreshSubmissions?.();
+      setToast('Receipt re-scanned.');
+    } catch (err) {
+      setActionError(extractErrorMessage(err, 'Failed to re-scan receipt.'));
+    } finally {
+      if (objectUrl) {
+        URL.revokeObjectURL(objectUrl);
+      }
+      setActionLoading(null);
+    }
+  };
+
   return (
     <div className="space-y-4">
       {toast && (
@@ -694,7 +773,25 @@ export function AdminReceiptsTab({
                         OCR Assist Checklist (Manual Confirmation Required)
                       </p>
                     </div>
-                    <StatusPill status={selectedSubmission.status} compact />
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {selectedSubmission.receiptFileId && (
+                        <button
+                          type="button"
+                          onClick={handleRescan}
+                          disabled={actionLoading !== null}
+                          className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-[11px] font-medium text-zinc-700 transition hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-60"
+                          title="Re-scan the stored receipt file"
+                        >
+                          {actionLoading === 'rescan' ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <RefreshCw className="h-3 w-3" />
+                          )}
+                          <span>{actionLoading === 'rescan' ? 'Scanning...' : 'Re-scan'}</span>
+                        </button>
+                      )}
+                      <StatusPill status={selectedSubmission.status} compact />
+                    </div>
                   </div>
 
                   {/* Duplicate Warning Banner */}

@@ -674,6 +674,20 @@ export function deleteSubmissionFile(submissionId: string): Promise<{ ok: true }
   );
 }
 
+export function rescanSubmission(
+  submissionId: string,
+  ocrResult: CreateSubmissionRequest['ocrResult'],
+): Promise<PaymentSubmission> {
+  return apiJson<PaymentSubmission>(
+    `/api/admin/submissions/${encodeURIComponent(submissionId)}/rescan`,
+    {
+      method: 'PATCH',
+      body: { ocrResult },
+      asAdmin: true,
+    },
+  );
+}
+
 export function recordManualPayment(
   payload: RecordManualPaymentRequest,
 ): Promise<LedgerTransaction> {
