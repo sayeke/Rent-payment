@@ -110,6 +110,33 @@ export function validateMagicBytes(buf, mimeType) {
   }
 }
 
+export function detectReceiptMimeFromMagicBytes(buf) {
+  if (!buf || buf.byteLength < 4) return null;
+  if (buf.byteLength >= 5 && buf.subarray(0, 5).toString('ascii') === '%PDF-') {
+    return 'application/pdf';
+  }
+  if (
+    buf.byteLength >= 8 &&
+    buf[0] === 0x89 &&
+    buf[1] === 0x50 &&
+    buf[2] === 0x4e &&
+    buf[3] === 0x47
+  ) {
+    return 'image/png';
+  }
+  if (buf.byteLength >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return 'image/jpeg';
+  }
+  if (buf.byteLength >= 12) {
+    const riff = buf.subarray(0, 4).toString('ascii');
+    const webp = buf.subarray(8, 12).toString('ascii');
+    if (riff === 'RIFF' && webp === 'WEBP') {
+      return 'image/webp';
+    }
+  }
+  return null;
+}
+
 export function computeSha256Hex(buf) {
   return crypto.createHash('sha256').update(buf).digest('hex');
 }
@@ -124,6 +151,7 @@ export async function saveBinaryFile({
   fileName,
   mimeType,
   fileBase64,
+  fileBuffer,
   tenantId = null,
   cycleId = null,
   allowedMimes = ALLOWED_RECEIPT_MIMES,
@@ -139,7 +167,23 @@ export async function saveBinaryFile({
     );
   }
 
-  const buf = decodeBase64ToBuffer(fileBase64);
+  let buf;
+  if (Buffer.isBuffer(fileBuffer)) {
+    if (fileBuffer.byteLength === 0) {
+      throw new StorageValidationError('Uploaded file is empty.');
+    }
+    if (fileBuffer.byteLength > MAX_FILE_BYTES) {
+      throw new StorageValidationError(
+        `File is ${Math.ceil(fileBuffer.byteLength / 1024)} KiB, which exceeds the 700 KiB limit. If uploading from iPhone Shortcut, make sure the Resize + Convert to JPEG step is enabled.`,
+        413,
+        'FILE_TOO_LARGE',
+      );
+    }
+    buf = fileBuffer;
+  } else {
+    buf = decodeBase64ToBuffer(fileBase64);
+  }
+
   validateMagicBytes(buf, normalizedMime);
 
   const sha256 = computeSha256Hex(buf);

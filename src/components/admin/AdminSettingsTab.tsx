@@ -19,6 +19,7 @@ import {
   uploadDuitNowQr,
 } from '../../lib/api';
 import { extractErrorMessage } from './adminUtils';
+import { AdminIntegrationsCards } from './AdminIntegrationsCards';
 
 export interface AdminSettingsTabProps {
   settings: HouseSettings | null;
@@ -604,6 +605,8 @@ export function AdminSettingsTab({ settings, onSettingsUpdated }: AdminSettingsT
           </button>
         </div>
       </form>
+
+      <AdminIntegrationsCards />
     </div>
   );
 }

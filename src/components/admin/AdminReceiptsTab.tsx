@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -62,6 +62,8 @@ export interface AdminReceiptsTabProps {
   onRefreshSubmissions?: () => Promise<void>;
   initialTenantFilter?: string | null;
   onClearTenantFilter?: () => void;
+  initialSubmissionId?: string | null;
+  onClearSubmissionSelection?: () => void;
 }
 
 type QueueFilter = 'PENDING_REVIEW' | 'CONFIRMED' | 'REJECTED_REVERSED' | 'ALL';
@@ -79,6 +81,8 @@ export function AdminReceiptsTab({
   onRefreshSubmissions,
   initialTenantFilter,
   onClearTenantFilter,
+  initialSubmissionId,
+  onClearSubmissionSelection,
 }: AdminReceiptsTabProps) {
   const [filter, setFilter] = useState<QueueFilter>('PENDING_REVIEW');
   const [scopeThisMonthOnly, setScopeThisMonthOnly] = useState(false);
@@ -107,6 +111,7 @@ export function AdminReceiptsTab({
   >(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const autoScannedIdsRef = useRef<Set<string>>(new Set());
 
   const cyclesById = useMemo(() => {
     const map: Record<string, BillingCycle> = {};
@@ -133,6 +138,17 @@ export function AdminReceiptsTab({
       setScopeThisMonthOnly(false);
     }
   }, [initialTenantFilter]);
+
+  // If jumped here from a notification (?submission=<id>), locate and select it
+  useEffect(() => {
+    if (!initialSubmissionId) return;
+    const target = submissions.find((s) => s.id === initialSubmissionId);
+    if (!target) return;
+    setScopeThisMonthOnly(false);
+    setFilter(target.status === 'PENDING_REVIEW' ? 'PENDING_REVIEW' : 'ALL');
+    setSelectedId(target.id);
+    onClearSubmissionSelection?.();
+  }, [initialSubmissionId, submissions, onClearSubmissionSelection]);
 
   const scopedSubmissions = useMemo(() => {
     return submissions.filter((s) => {
@@ -534,6 +550,21 @@ export function AdminReceiptsTab({
     }
   };
 
+  // Automatically scan receipts uploaded via WhatsApp shortcut the first time they are opened
+  useEffect(() => {
+    if (
+      !selectedSubmission ||
+      !selectedSubmission.ocrPending ||
+      !selectedSubmission.receiptFileId ||
+      actionLoading !== null ||
+      autoScannedIdsRef.current.has(selectedSubmission.id)
+    ) {
+      return;
+    }
+    autoScannedIdsRef.current.add(selectedSubmission.id);
+    void handleRescan();
+  }, [selectedSubmission?.id, selectedSubmission?.ocrPending, selectedSubmission?.receiptFileId, actionLoading]); // eslint-disable-line react-hooks/exhaustive-deps
+
   return (
     <div className="space-y-4">
       {toast && (
@@ -793,6 +824,17 @@ export function AdminReceiptsTab({
                       <StatusPill status={selectedSubmission.status} compact />
                     </div>
                   </div>
+
+                  {actionLoading === 'rescan' && (
+                    <div className="flex items-center gap-2 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-600">
+                      <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-zinc-500" />
+                      <span>
+                        {selectedSubmission.ocrPending
+                          ? 'Scanning receipt uploaded from WhatsApp...'
+                          : 'Re-scanning receipt...'}
+                      </span>
+                    </div>
+                  )}
 
                   {/* Duplicate Warning Banner */}
                   {(ocr?.duplicateCheck.isDuplicate || badge?.isDuplicate) && (

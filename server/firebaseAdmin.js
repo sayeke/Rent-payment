@@ -160,6 +160,7 @@ export function mergePaymentSubmission(publicDoc, privateDoc) {
       : publicDoc.ocrResult
         ? { ocrResult: publicDoc.ocrResult }
         : {}),
+    ...(typeof priv.ocrPending === 'boolean' ? { ocrPending: priv.ocrPending } : {}),
   });
 }
 

@@ -18,8 +18,17 @@ import {
   sanitizePrivateOcrResult,
 } from '../ocrSanitize.js';
 import {
+  buildReceiptNotificationPayload,
+  sendAdminPushNotification,
+} from '../notifications.js';
+import {
+  resolveTenantFromQuickUpload,
+  validateQuickUploadRequestKey,
+} from '../quickUpload.js';
+import {
   ALLOWED_RECEIPT_MIMES,
   deleteBinaryFileIfExists,
+  detectReceiptMimeFromMagicBytes,
   readBinaryFile,
   saveBinaryFile,
   StorageValidationError,
@@ -422,6 +431,18 @@ async function handleTenantReceiptSubmission(tenant, req, res, next) {
     await batch.commit();
     savedFileId = null; // Successfully linked; do not clean up
 
+    try {
+      await sendAdminPushNotification(
+        buildReceiptNotificationPayload({
+          submission: publicSubmission,
+          ocrResult,
+          cycleLabel: cycleSnap.data()?.label || cycleId,
+        }),
+      );
+    } catch (notifyErr) {
+      console.error('[push] Failed to send receipt notification:', notifyErr);
+    }
+
     return res.status(201).json({
       submission: mergePaymentSubmission(publicSubmission, privateSubmission),
     });
@@ -468,6 +489,309 @@ router.post('/tenant/:token/submissions', async (req, res, next) => {
 
     return handleTenantReceiptSubmission(verified.tenant, req, res, next);
   } catch (err) {
+    return next(err);
+  }
+});
+
+// ============================================================================
+// WhatsApp Quick Upload Endpoints (Authenticated by X-Upload-Key)
+// ============================================================================
+
+function sendQuickUploadError(res, status, message, code) {
+  return res.status(status).json({
+    ok: false,
+    error: message,
+    message,
+    ...(code ? { code } : {}),
+  });
+}
+
+function extFromMime(mimeType) {
+  if (mimeType === 'application/pdf') return 'pdf';
+  if (mimeType === 'image/png') return 'png';
+  if (mimeType === 'image/webp') return 'webp';
+  return 'jpg';
+}
+
+router.get('/quick-upload/tenants', async (req, res, next) => {
+  try {
+    const auth = await validateQuickUploadRequestKey(req);
+    if (!auth.ok) {
+      return sendQuickUploadError(res, auth.status, auth.error, 'UNAUTHORIZED');
+    }
+
+    const [tenantsSnap, cyclesSnap] = await Promise.all([
+      db.collection(COLLECTIONS.TENANTS).get(),
+      db.collection(COLLECTIONS.CYCLES).get(),
+    ]);
+
+    const activeTenants = sortTenants(
+      tenantsSnap.docs
+        .map((d) => toPublicTenant(d.id, d.data()))
+        .filter((t) => t.status === 'active'),
+    );
+
+    if (req.query.format === 'lines') {
+      res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store');
+      return res.send(activeTenants.map((t) => t.name).join('\n'));
+    }
+
+    const cycles = cyclesSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    const activeCycleId = resolveActiveCycleId(cycles);
+    const activeCycle = cycles.find((c) => c.id === activeCycleId) || null;
+
+    return res.json({
+      ok: true,
+      tenants: activeTenants.map((t) => ({ id: t.id, name: t.name })),
+      names: activeTenants.map((t) => t.name),
+      activeCycleId,
+      activeCycleLabel: activeCycle?.label || activeCycleId || '',
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+const rawBinaryParser = express.raw({
+  type: (req) => !req.is('application/json'),
+  limit: '2mb',
+});
+
+router.post('/quick-upload', rawBinaryParser, async (req, res, next) => {
+  let savedFileId = null;
+
+  try {
+    const auth = await validateQuickUploadRequestKey(req);
+    if (!auth.ok) {
+      return sendQuickUploadError(res, auth.status, auth.error, 'UNAUTHORIZED');
+    }
+
+    const isBinary = Buffer.isBuffer(req.body);
+    const jsonBody = !isBinary && req.body && typeof req.body === 'object' ? req.body : {};
+
+    const rawTenant =
+      req.get('x-tenant-name') ||
+      req.get('x-tenant-id') ||
+      (typeof req.query.tenant === 'string' ? req.query.tenant : '') ||
+      (typeof jsonBody.tenantName === 'string' ? jsonBody.tenantName : '') ||
+      (typeof jsonBody.tenantId === 'string' ? jsonBody.tenantId : '');
+
+    if (!String(rawTenant).trim()) {
+      return sendQuickUploadError(
+        res,
+        400,
+        'Missing housemate name. Pass X-Tenant-Name header or ?tenant=Name.',
+        'MISSING_TENANT',
+      );
+    }
+
+    const [tenantsSnap, cyclesSnap] = await Promise.all([
+      db.collection(COLLECTIONS.TENANTS).get(),
+      db.collection(COLLECTIONS.CYCLES).get(),
+    ]);
+
+    const allTenants = sortTenants(tenantsSnap.docs.map((d) => toPublicTenant(d.id, d.data())));
+    const tenant = resolveTenantFromQuickUpload(allTenants, rawTenant);
+    if (!tenant) {
+      return sendQuickUploadError(
+        res,
+        404,
+        `Could not find housemate "${String(rawTenant).trim()}".`,
+        'TENANT_NOT_FOUND',
+      );
+    }
+    if (tenant.status !== 'active') {
+      return sendQuickUploadError(
+        res,
+        403,
+        `${tenant.name} is marked as moved out and cannot receive new receipts.`,
+        'TENANT_INACTIVE',
+      );
+    }
+
+    const cycles = cyclesSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    const requestedCycleId =
+      req.get('x-cycle-id') ||
+      (typeof req.query.cycleId === 'string' ? req.query.cycleId : '') ||
+      (typeof jsonBody.cycleId === 'string' ? jsonBody.cycleId : '');
+    const cycleId = requestedCycleId.trim() || resolveActiveCycleId(cycles);
+    const cycle = cycles.find((c) => c.id === cycleId);
+    if (!cycle) {
+      return sendQuickUploadError(
+        res,
+        404,
+        `Billing cycle "${cycleId || 'active'}" not found.`,
+        'CYCLE_NOT_FOUND',
+      );
+    }
+
+    let fileBuffer = null;
+    let fileBase64 = null;
+    let mimeType = '';
+    let fileName = '';
+
+    if (isBinary) {
+      fileBuffer = req.body;
+      const detectedMime = detectReceiptMimeFromMagicBytes(fileBuffer);
+      const headerMime = String(req.get('x-file-mime') || req.get('content-type') || '')
+        .split(';')[0]
+        .trim()
+        .toLowerCase();
+      mimeType =
+        detectedMime ||
+        (headerMime && headerMime !== 'application/octet-stream' ? headerMime : '');
+      if (!mimeType) {
+        return sendQuickUploadError(
+          res,
+          400,
+          'Unsupported file format. Please share a JPEG, PNG, WebP image, or PDF receipt.',
+          'UNSUPPORTED_MIME',
+        );
+      }
+      const headerFileName = req.get('x-file-name') || '';
+      fileName = headerFileName.trim() || `whatsapp-receipt.${extFromMime(mimeType)}`;
+    } else if (typeof jsonBody.fileBase64 === 'string' && jsonBody.fileBase64.trim()) {
+      fileBase64 = jsonBody.fileBase64;
+      mimeType = String(jsonBody.mimeType || '').trim().toLowerCase();
+      if (!mimeType || mimeType === 'application/octet-stream') {
+        const cleaned = fileBase64.includes(',') ? fileBase64.split(',').pop() : fileBase64;
+        const previewBuf = Buffer.from(String(cleaned || '').trim(), 'base64');
+        mimeType = detectReceiptMimeFromMagicBytes(previewBuf) || '';
+      }
+      fileName =
+        typeof jsonBody.fileName === 'string' && jsonBody.fileName.trim()
+          ? jsonBody.fileName.trim()
+          : `whatsapp-receipt.${extFromMime(mimeType || 'image/jpeg')}`;
+    } else {
+      return sendQuickUploadError(
+        res,
+        400,
+        'No receipt file received. In Shortcuts, set Request Body to File.',
+        'EMPTY_FILE',
+      );
+    }
+
+    const savedFile = await saveBinaryFile({
+      kind: 'payment_receipt',
+      fileName,
+      mimeType,
+      fileBuffer,
+      fileBase64,
+      tenantId: tenant.id,
+      cycleId,
+      allowedMimes: ALLOWED_RECEIPT_MIMES,
+    });
+    savedFileId = savedFile.id;
+
+    const duplicateCheck = await detectServerDuplicate({
+      db,
+      collections: COLLECTIONS,
+      fileSha256: savedFile.sha256,
+      incomingRefId: null,
+    });
+
+    const now = new Date().toISOString();
+    const ocrResult = sanitizePrivateOcrResult(
+      {
+        sourceKind: savedFile.mimeType === 'application/pdf' ? 'pdf_text' : 'image_ocr',
+        expectedDueSen: 0,
+        amountSen: null,
+        amountConfidence: 'none',
+        amountMatchStatus: 'UNREADABLE',
+        transactionStatus: 'UNKNOWN',
+        payeeMatchStatus: 'NOT_FOUND',
+        payeeMatchScore: 0,
+        payeeMatchedVia: 'none',
+        warnings: [
+          'Uploaded via WhatsApp shortcut — scan will run automatically when opened in Admin Receipts.',
+        ],
+        needsManualReview: true,
+        scannedAt: now,
+      },
+      duplicateCheck,
+    );
+    const ocrSummaryBadge = buildPublicOcrSummaryBadge(ocrResult);
+
+    const subRef = db.collection(COLLECTIONS.PAYMENT_SUBMISSIONS).doc();
+    const privRef = db.collection(COLLECTIONS.PAYMENT_SUBMISSION_PRIVATE).doc(subRef.id);
+
+    // STRICT INVARIANT: Quick upload NEVER auto-confirms. Always PENDING_REVIEW + confirmedAmountSen: 0.
+    const publicSubmission = stripUndefined({
+      id: subRef.id,
+      cycleId,
+      tenantId: tenant.id,
+      tenantName: tenant.name,
+      status: 'PENDING_REVIEW',
+      hasReceiptFile: true,
+      ocrSummaryBadge,
+      declaredAmountSen: null,
+      confirmedAmountSen: 0,
+      ledgerTransactionId: null,
+      rejectionReasonCode: null,
+      rejectionNote: null,
+      reviewedBy: null,
+      reviewedAt: null,
+      submittedAt: now,
+      updatedAt: now,
+    });
+
+    const privateSubmission = stripUndefined({
+      submissionId: subRef.id,
+      cycleId,
+      tenantId: tenant.id,
+      receiptFileId: savedFile.id,
+      fileName: savedFile.fileName,
+      mimeType: savedFile.mimeType,
+      fileSizeBytes: savedFile.sizeBytes,
+      fileSha256: savedFile.sha256,
+      tenantNote: 'Uploaded from WhatsApp shortcut',
+      ocrResult,
+      ocrPending: true,
+      reviewedByEmail: null,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    const batch = db.batch();
+    batch.set(subRef, publicSubmission);
+    batch.set(privRef, privateSubmission);
+    await batch.commit();
+    savedFileId = null;
+
+    const cycleLabel = cycle.label || cycleId;
+    const host = req.get('x-forwarded-host') || req.get('host') || 'rent-payment-7bj3rajp3q-as.a.run.app';
+    const proto = host.startsWith('localhost') || host.startsWith('127.0.0.1') ? 'http' : 'https';
+    const reviewUrl = `${proto}://${host}/admin/receipts?submission=${encodeURIComponent(subRef.id)}`;
+
+    try {
+      await sendAdminPushNotification(
+        buildReceiptNotificationPayload({
+          submission: publicSubmission,
+          ocrResult,
+          cycleLabel,
+        }),
+      );
+    } catch (notifyErr) {
+      console.error('[push] Failed to send quick-upload notification:', notifyErr);
+    }
+
+    return res.status(201).json({
+      ok: true,
+      submissionId: subRef.id,
+      tenantName: tenant.name,
+      cycleId,
+      cycleLabel,
+      reviewUrl,
+      message: `Uploaded receipt for ${tenant.name} (${cycleLabel}). Open Admin Receipts to scan & confirm.`,
+    });
+  } catch (err) {
+    if (savedFileId) {
+      await deleteBinaryFileIfExists(savedFileId);
+    }
+    if (err instanceof StorageValidationError) {
+      return sendQuickUploadError(res, err.status, err.message, err.code);
+    }
     return next(err);
   }
 });

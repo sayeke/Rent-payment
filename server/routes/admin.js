@@ -29,6 +29,18 @@ import {
   sanitizePrivateOcrResult,
 } from '../ocrSanitize.js';
 import {
+  getPublicPushConfig,
+  removePushSubscription,
+  savePushSubscription,
+  sendTestPushNotification,
+  setPushEnabled,
+} from '../notifications.js';
+import {
+  generateQuickUploadKey,
+  getQuickUploadConfig,
+  setQuickUploadEnabled,
+} from '../quickUpload.js';
+import {
   ALLOWED_QR_MIMES,
   ALLOWED_RECEIPT_MIMES,
   deleteBinaryFileIfExists,
@@ -2277,7 +2289,7 @@ router.patch('/submissions/:id/rescan', async (req, res, next) => {
     const batch = db.batch();
     batch.update(subRef, { ocrSummaryBadge, updatedAt: now });
     if (privSnap.exists) {
-      batch.update(privRef, { ocrResult, updatedAt: now });
+      batch.update(privRef, { ocrResult, ocrPending: false, updatedAt: now });
     } else {
       batch.set(privRef, {
         submissionId,
@@ -2285,6 +2297,7 @@ router.patch('/submissions/:id/rescan', async (req, res, next) => {
         tenantId: sub.tenantId,
         receiptFileId: sub.receiptFileId || null,
         ocrResult,
+        ocrPending: false,
         createdAt: now,
         updatedAt: now,
       });
@@ -2294,7 +2307,7 @@ router.patch('/submissions/:id/rescan', async (req, res, next) => {
     return res.json(
       mergePaymentSubmission(
         { ...sub, ocrSummaryBadge, updatedAt: now, id: subRef.id },
-        { ...priv, ocrResult, updatedAt: now },
+        { ...priv, ocrResult, ocrPending: false, updatedAt: now },
       ),
     );
   } catch (err) {
@@ -2564,6 +2577,91 @@ router.post('/deposits', async (req, res, next) => {
     });
 
     return res.status(201).json(depositTx);
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// ============================================================================
+// Admin Push Notifications & WhatsApp Quick Upload Integration
+// ============================================================================
+
+router.get('/notifications', async (_req, res, next) => {
+  try {
+    const config = await getPublicPushConfig();
+    return res.json(config);
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.patch('/notifications', async (req, res, next) => {
+  try {
+    if (typeof req.body?.enabled !== 'boolean') {
+      throw new HttpError(400, 'Boolean enabled field is required.');
+    }
+    const config = await setPushEnabled(req.body.enabled);
+    return res.json(config);
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.post('/notifications/subscribe', async (req, res, next) => {
+  try {
+    const result = await savePushSubscription({
+      subscription: req.body?.subscription,
+      label: req.body?.label,
+    });
+    return res.status(201).json(result);
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.delete('/notifications/subscriptions/:id', async (req, res, next) => {
+  try {
+    const config = await removePushSubscription(req.params.id);
+    return res.json(config);
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.post('/notifications/test', async (_req, res, next) => {
+  try {
+    const result = await sendTestPushNotification();
+    return res.json(result);
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.get('/integrations/quick-upload', async (_req, res, next) => {
+  try {
+    const config = await getQuickUploadConfig();
+    return res.json(config);
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.post('/integrations/quick-upload/rotate-key', async (_req, res, next) => {
+  try {
+    const result = await generateQuickUploadKey();
+    return res.status(201).json(result);
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.patch('/integrations/quick-upload', async (req, res, next) => {
+  try {
+    if (typeof req.body?.enabled !== 'boolean') {
+      throw new HttpError(400, 'Boolean enabled field is required.');
+    }
+    const config = await setQuickUploadEnabled(req.body.enabled);
+    return res.json(config);
   } catch (err) {
     return next(err);
   }

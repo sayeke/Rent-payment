@@ -1,4 +1,6 @@
 import type {
+  AdminPushConfig,
+  AdminPushTestResult,
   AdminTenantWithToken,
   ApplyMoveInPackageRequest,
   ApplyRolloverRequest,
@@ -19,9 +21,11 @@ import type {
   MoveOutDeductionItem,
   MoveOutSettlementResult,
   PaymentSubmission,
+  QuickUploadConfig,
   RecordDepositBuyInRequest,
   RecordManualPaymentRequest,
   RejectPaymentRequest,
+  RotateQuickUploadKeyResponse,
   RoundingMode,
   Sen,
   Tenant,
@@ -714,6 +718,69 @@ export function recordDepositBuyIn(
   return apiJson<{ transactions: DepositTransaction[] }>('/api/admin/deposits/buy-in', {
     method: 'POST',
     body: payload,
+    asAdmin: true,
+  });
+}
+
+// ============================================================================
+// Admin Push Notifications & WhatsApp Quick Upload
+// ============================================================================
+
+export function fetchAdminPushConfig(): Promise<AdminPushConfig> {
+  return apiJson<AdminPushConfig>('/api/admin/notifications', { asAdmin: true });
+}
+
+export function updateAdminPushEnabled(enabled: boolean): Promise<AdminPushConfig> {
+  return apiJson<AdminPushConfig>('/api/admin/notifications', {
+    method: 'PATCH',
+    body: { enabled },
+    asAdmin: true,
+  });
+}
+
+export function registerAdminPushSubscription(payload: {
+  subscription: PushSubscriptionJSON;
+  label: string;
+}): Promise<AdminPushConfig & { deviceId: string }> {
+  return apiJson<AdminPushConfig & { deviceId: string }>('/api/admin/notifications/subscribe', {
+    method: 'POST',
+    body: payload,
+    asAdmin: true,
+  });
+}
+
+export function deleteAdminPushSubscription(deviceId: string): Promise<AdminPushConfig> {
+  return apiJson<AdminPushConfig>(
+    `/api/admin/notifications/subscriptions/${encodeURIComponent(deviceId)}`,
+    {
+      method: 'DELETE',
+      asAdmin: true,
+    },
+  );
+}
+
+export function sendAdminTestPush(): Promise<AdminPushTestResult> {
+  return apiJson<AdminPushTestResult>('/api/admin/notifications/test', {
+    method: 'POST',
+    asAdmin: true,
+  });
+}
+
+export function fetchQuickUploadConfig(): Promise<QuickUploadConfig> {
+  return apiJson<QuickUploadConfig>('/api/admin/integrations/quick-upload', { asAdmin: true });
+}
+
+export function rotateQuickUploadKey(): Promise<RotateQuickUploadKeyResponse> {
+  return apiJson<RotateQuickUploadKeyResponse>('/api/admin/integrations/quick-upload/rotate-key', {
+    method: 'POST',
+    asAdmin: true,
+  });
+}
+
+export function updateQuickUploadEnabled(enabled: boolean): Promise<QuickUploadConfig> {
+  return apiJson<QuickUploadConfig>('/api/admin/integrations/quick-upload', {
+    method: 'PATCH',
+    body: { enabled },
     asAdmin: true,
   });
 }

@@ -450,6 +450,7 @@ export interface PaymentSubmissionPrivate {
   fileSha256: string;
   tenantNote?: string;
   ocrResult: OcrVerificationSummary;
+  ocrPending?: boolean;
   reviewedByEmail?: string | null;
   createdAt: IsoTimestamp;
   updatedAt: IsoTimestamp;
@@ -474,6 +475,8 @@ export interface PaymentSubmission {
   declaredAmountSen?: Sen | null;
   tenantNote?: string;
   ocrResult?: OcrVerificationSummary;
+  /** True when uploaded via WhatsApp shortcut before browser-side OCR has run. */
+  ocrPending?: boolean;
   /** Always `0` while `PENDING_REVIEW` or `REJECTED`; set manually by Admin upon confirmation. */
   confirmedAmountSen: Sen;
   ledgerTransactionId?: string | null;
@@ -668,3 +671,42 @@ export interface ApplyMoveInPackageRequest {
     creditsDeposit: boolean;
   }>;
 }
+
+// ============================================================================
+// Admin Web Push Notifications & WhatsApp Quick Upload Integrations
+// ============================================================================
+
+export interface AdminPushDevice {
+  id: string;
+  label: string;
+  endpointHost: string;
+  createdAt: IsoTimestamp;
+  lastNotifiedAt: IsoTimestamp | null;
+}
+
+export interface AdminPushConfig {
+  enabled: boolean;
+  vapidPublicKey: string;
+  devices: AdminPushDevice[];
+}
+
+export interface AdminPushTestResult {
+  sent: number;
+  failed: number;
+  removed: number;
+  errors: string[];
+}
+
+export interface QuickUploadConfig {
+  enabled: boolean;
+  hasKey: boolean;
+  keyPrefix: string | null;
+  updatedAt: IsoTimestamp | null;
+  lastUsedAt: IsoTimestamp | null;
+}
+
+export interface RotateQuickUploadKeyResponse {
+  key: string;
+  config: QuickUploadConfig;
+}
+

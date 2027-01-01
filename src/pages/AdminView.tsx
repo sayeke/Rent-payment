@@ -106,11 +106,20 @@ export function AdminView({ data, subPath, onNavigate }: AdminViewProps) {
 
   // Cross-tab focus shortcuts
   const [receiptTenantFilter, setReceiptTenantFilter] = useState<string | null>(null);
+  const [initialSubmissionId, setInitialSubmissionId] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const id = new URLSearchParams(window.location.search).get('submission');
+    return id && id.trim() ? id.trim() : null;
+  });
   const [prefillMiscTenantId, setPrefillMiscTenantId] = useState<string | null>(null);
 
-  // Keep activeTab synced when URL subPath changes (back/forward navigation)
+  // Keep activeTab and optional ?submission= synced when URL changes
   useEffect(() => {
     setActiveTab(parseTabFromSubPath(subPath));
+    const id = new URLSearchParams(window.location.search).get('submission');
+    if (id && id.trim()) {
+      setInitialSubmissionId(id.trim());
+    }
   }, [subPath]);
 
   const switchTab = useCallback(
@@ -731,6 +740,20 @@ export function AdminView({ data, subPath, onNavigate }: AdminViewProps) {
               onRefreshSubmissions={refreshAdminSubmissions}
               initialTenantFilter={receiptTenantFilter}
               onClearTenantFilter={() => setReceiptTenantFilter(null)}
+              initialSubmissionId={initialSubmissionId}
+              onClearSubmissionSelection={() => {
+                setInitialSubmissionId(null);
+                if (typeof window !== 'undefined' && window.location.search.includes('submission=')) {
+                  const params = new URLSearchParams(window.location.search);
+                  params.delete('submission');
+                  const nextSearch = params.toString();
+                  window.history.replaceState(
+                    {},
+                    '',
+                    `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}`,
+                  );
+                }
+              }}
             />
           )}
 
