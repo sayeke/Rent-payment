@@ -65,6 +65,12 @@ export function createApp() {
     express.static(distDir, {
       index: false,
       maxAge: '1h',
+      setHeaders: (res, filePath) => {
+        const base = path.basename(filePath);
+        if (base === 'sw.js' || base === 'manifest.json') {
+          res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+        }
+      },
     }),
   );
 
